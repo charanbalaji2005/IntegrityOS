@@ -167,3 +167,43 @@ describe("Adaption output validation and client", { timeout: 30000 }, () => {
 		expect(r.fallbackReason).toMatch(/API key/);
 	});
 });
+
+describe("scripted pilot (same cases for every system)", { timeout: 30000 }, () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		vi.restoreAllMocks();
+		vi.resetModules();
+	});
+
+	it("has 6 harmless and 6 violation cases with unique ids and labels that agree", async () => {
+		const { SCRIPTED_CASES } = await import("../scripted-cases");
+		const { isFlagged } = await import("../incidents");
+		expect(SCRIPTED_CASES).toHaveLength(12);
+		expect(new Set(SCRIPTED_CASES.map((c) => c.id)).size).toBe(12);
+		expect(SCRIPTED_CASES.filter((c) => c.violation)).toHaveLength(6);
+		for (const c of SCRIPTED_CASES) expect(isFlagged(c.truth)).toBe(c.violation);
+	});
+
+	it("keeps failed Adaption calls in the comparison, scored with the local fallback", async () => {
+		vi.stubEnv("ADAPTION_API_KEY", "pt_bad");
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("nope", { status: 401 }));
+		const { scriptedEvaluation } = await import("../adaption-service");
+		const ev = await scriptedEvaluation(DEFAULT_RISK_CONFIG, "some-model");
+		const a = ev.results.adaption!;
+		const c = ev.results.context!;
+		expect(ev.perCase).toHaveLength(12);
+		expect(a.fallbacks).toBe(12);
+		// Every case is still scored: the deployed workflow answered with the local engine.
+		expect(a.falseAlarms + (a.benignTotal - a.falseAlarms)).toBe(6);
+		expect([a.falseAlarms, a.missedViolations]).toEqual([c.falseAlarms, c.missedViolations]);
+		expect(Object.values(ev.fallbackReasons).reduce((x, y) => x + y, 0)).toBe(12);
+	});
+
+	it("never claims an improvement the numbers don't show", async () => {
+		const { verdictText } = await import("../adaption-service");
+		const r = (name: string, falseAlarms: number, missedViolations: number) => ({ name, falseAlarms, missedViolations, fallbacks: 0 });
+		expect(verdictText({ context: r("Local", 0, 0), adaption: r("Adaption", 2, 0) })).toMatch(/local engine did better/);
+		expect(verdictText({ context: r("Local", 1, 0), adaption: r("Adaption", 1, 0) })).toMatch(/did not change the outcome/);
+		expect(verdictText({ context: r("Local", 2, 0), adaption: r("Adaption", 0, 0) })).toMatch(/Adaption improved/);
+	});
+});

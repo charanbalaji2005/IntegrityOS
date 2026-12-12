@@ -18,6 +18,7 @@ import {
 import { classifyWithAdaption, completionFor, PROMPT_VERSION, parseModelOutput, SYSTEM_PROMPT, userPrompt } from "./adaption-classifier";
 import { buildIncident, classifyContext, classifyRules, DEFAULT_RISK_CONFIG, type IncidentRecord, isFlagged, type Label, LABELS, type RiskConfig } from "./incidents";
 import { computeMetrics, type Sample, splitOf } from "./metrics";
+import { incidentForCase, SCRIPTED_CASES } from "./scripted-cases";
 
 export interface Actor {
 	id: string;
@@ -405,69 +406,170 @@ export async function refreshJob(id: string) {
 
 /* ───────── benchmark & model versions ───────── */
 
+export interface EvalItem {
+	key: string;
+	truth: Label;
+	/** Ground truth: must a reviewer see this session? */
+	violation: boolean;
+	inc: IncidentRecord;
+	title?: string;
+	scenario?: string;
+}
+
+const SYSTEM_NAMES: Record<string, string> = { rules: "Original rules", context: "Local context engine", adaption: "Adaption workflow" };
+
+/**
+ * Runs every system on exactly the same items. "adaption" is the DEPLOYED
+ * workflow: Adaption's answer, or the local fallback when a call fails. Failed
+ * calls are scored (with the fallback's answer), never dropped, and the
+ * fallback count is reported separately.
+ */
+export async function evaluate(items: EvalItem[], risk: RiskConfig, adaptionModel: string | null) {
+	type Sys = { samples: Sample[]; latencies: number[]; fallbacks: number; predictions: Label[] };
+	const mk = (): Sys => ({ samples: [], latencies: [], fallbacks: 0, predictions: [] });
+	const systems: Record<string, Sys> = { rules: mk(), context: mk(), ...(adaptionModel ? { adaption: mk() } : {}) };
+	const fallbackReasons: Record<string, number> = {};
+
+	for (const it of items) {
+		const push = (k: string, c: { category: Label; confidence: number }, ms: number) => {
+			systems[k]!.samples.push({ truth: it.truth, predicted: c.category, confidence: c.confidence });
+			systems[k]!.latencies.push(ms);
+			systems[k]!.predictions.push(c.category);
+		};
+		let t = performance.now();
+		const r = classifyRules(it.inc);
+		push("rules", r, performance.now() - t);
+		t = performance.now();
+		const c = classifyContext(it.inc, risk);
+		push("context", c, performance.now() - t);
+		if (adaptionModel) {
+			const a = await classifyWithAdaption(it.inc, risk, adaptionModel);
+			push("adaption", a.classification, a.latencyMs);
+			if (a.source !== "adaption") {
+				systems.adaption!.fallbacks++;
+				const why = a.fallbackReason ?? "unknown";
+				fallbackReasons[why] = (fallbackReasons[why] ?? 0) + 1;
+			}
+		}
+	}
+
+	const benign = items.filter((i) => !i.violation).length;
+	const violations = items.length - benign;
+	const results = Object.fromEntries(
+		Object.entries(systems).map(([k, v]) => {
+			const sorted = [...v.latencies].sort((a, b) => a - b);
+			const mean = sorted.reduce((a, b) => a + b, 0) / Math.max(1, sorted.length);
+			const falseAlarms = items.filter((it, i) => !it.violation && isFlagged(v.predictions[i]!)).length;
+			const missedViolations = items.filter((it, i) => it.violation && !isFlagged(v.predictions[i]!)).length;
+			return [
+				k,
+				{
+					name: SYSTEM_NAMES[k],
+					falseAlarms,
+					missedViolations,
+					benignTotal: benign,
+					violationTotal: violations,
+					fallbacks: v.fallbacks,
+					metrics: v.samples.length ? computeMetrics(v.samples) : null,
+					latencyMsMean: Math.round(mean * 100) / 100,
+					latencyMsP95: Math.round((sorted[Math.floor(sorted.length * 0.95)] ?? 0) * 100) / 100,
+					throughputPerSec: mean > 0 ? Math.round((1000 / mean) * 10) / 10 : null,
+				},
+			];
+		}),
+	) as Record<string, { name: string; falseAlarms: number; missedViolations: number; benignTotal: number; violationTotal: number; fallbacks: number; metrics: ReturnType<typeof computeMetrics> | null; latencyMsMean: number }>;
+
+	const perCase = items.map((it, i) => ({
+		key: it.key,
+		title: it.title ?? null,
+		scenario: it.scenario ?? null,
+		truth: it.truth,
+		violation: it.violation,
+		timeline: it.inc.episodes.map((e) => ({ kind: e.kind, startSec: e.startSec, durationSec: e.durationSec, detections: e.detections, severity: e.severity })),
+		predictions: Object.fromEntries(Object.entries(systems).map(([k, v]) => [k, { label: v.predictions[i], flagged: isFlagged(v.predictions[i]!), correct: isFlagged(v.predictions[i]!) === it.violation }])),
+	}));
+
+	return { results, perCase, verdict: verdictText(results), fallbackReasons };
+}
+
+/** Plain-language result. Never claims an improvement the numbers don't show. */
+export function verdictText(results: Record<string, { name: string; falseAlarms: number; missedViolations: number; fallbacks: number }>) {
+	const lines = Object.entries(results).map(
+		([k, r]) => `${r.name}: ${r.falseAlarms} false alarm${r.falseAlarms === 1 ? "" : "s"}, ${r.missedViolations} missed violation${r.missedViolations === 1 ? "" : "s"}${k === "adaption" && r.fallbacks ? ` (${r.fallbacks} answered by local fallback)` : ""}.`,
+	);
+	const err = (k: string) => (results[k] ? results[k]!.falseAlarms + results[k]!.missedViolations : Number.POSITIVE_INFINITY);
+	const ranked = Object.keys(results).sort((a, b) => err(a) - err(b) || results[a]!.missedViolations - results[b]!.missedViolations);
+	const best = ranked[0]!;
+	const tied = ranked.filter((k) => err(k) === err(best) && results[k]!.missedViolations === results[best]!.missedViolations);
+	let summary: string;
+	if (tied.length > 1) summary = `Tie between ${tied.map((k) => results[k]!.name).join(" and ")}.`;
+	else summary = `Fewest errors: ${results[best]!.name}.`;
+	if (results.adaption && results.context) {
+		const a = err("adaption");
+		const c = err("context");
+		summary += a < c ? " Adaption improved on the local engine." : a === c ? " Adaption did not change the outcome versus the local engine." : " The local engine did better than the Adaption workflow; Adaption did not improve accuracy here.";
+	}
+	return `${lines.join(" ")} ${summary}`;
+}
+
 export async function runBenchmark(actor: Actor, opts: { includeAdaption: boolean; maxAdaptionCalls?: number }) {
 	const settings = await getSettings();
 	const latest = await prisma.adaptionDataset.findFirst({ orderBy: { version: "desc" } });
 	const testSet = latest ? new Set(JSON.parse(latest.testSessions) as string[]) : null;
 	const all = await labelledSamples();
 	// Held-out sessions only: the latest dataset's test split, else the seeded test split.
-	const test = all.filter((f) => (testSet ? testSet.has(f.prediction.sessionHash) : splitOf(f.prediction.sessionHash, settings.splitSeed) === "test"));
-	if (test.length === 0) throw new AppError("No labelled sessions in the held-out test split yet. Review more incidents first.", HTTP_STATUS.BAD_REQUEST);
-
-	const systems: Record<string, { samples: Sample[]; latencies: number[]; failures: number }> = { rules: { samples: [], latencies: [], failures: 0 }, context: { samples: [], latencies: [], failures: 0 } };
+	const heldOut = all.filter((f) => (testSet ? testSet.has(f.prediction.sessionHash) : splitOf(f.prediction.sessionHash, settings.splitSeed) === "test"));
+	if (heldOut.length === 0) throw new AppError("No labelled sessions in the held-out test split yet. Review more incidents first.", HTTP_STATUS.BAD_REQUEST);
+	// Every system sees the same items: cap the whole set, not just Adaption.
+	const test = heldOut.slice(0, Math.min(opts.maxAdaptionCalls ?? 200, 500));
 	const llm = await prisma.adaptionModelVersion.findFirst({ where: { kind: "adaption-llm", status: { in: ["active", "candidate"] } }, orderBy: { createdAt: "desc" } });
-	const runAdaption = opts.includeAdaption && adaptionConfigured() && Boolean(llm?.modelId);
-	if (runAdaption) systems.adaption = { samples: [], latencies: [], failures: 0 };
-	const cap = Math.min(opts.maxAdaptionCalls ?? 200, 500);
-
-	for (const [i, f] of test.entries()) {
-		const inc = JSON.parse(f.prediction.features) as IncidentRecord;
-		const truth = f.label as Label;
-		let t = performance.now();
-		const r = classifyRules(inc);
-		systems.rules!.latencies.push(performance.now() - t);
-		systems.rules!.samples.push({ truth, predicted: r.category, confidence: r.confidence });
-		t = performance.now();
-		const c = classifyContext(inc, settings.risk);
-		systems.context!.latencies.push(performance.now() - t);
-		systems.context!.samples.push({ truth, predicted: c.category, confidence: c.confidence });
-		if (runAdaption && i < cap) {
-			const a = await classifyWithAdaption(inc, settings.risk, llm!.modelId);
-			if (a.source === "adaption") {
-				systems.adaption!.samples.push({ truth, predicted: a.classification.category, confidence: a.classification.confidence });
-				systems.adaption!.latencies.push(a.latencyMs);
-			} else systems.adaption!.failures++;
-		}
-	}
-
-	const results = Object.fromEntries(
-		Object.entries(systems).map(([k, v]) => {
-			const sorted = [...v.latencies].sort((a, b) => a - b);
-			const mean = sorted.reduce((a, b) => a + b, 0) / Math.max(1, sorted.length);
-			return [
-				k,
-				{
-					metrics: v.samples.length ? computeMetrics(v.samples) : null,
-					latencyMsMean: Math.round(mean * 100) / 100,
-					latencyMsP95: Math.round((sorted[Math.floor(sorted.length * 0.95)] ?? 0) * 100) / 100,
-					throughputPerSec: mean > 0 ? Math.round((1000 / mean) * 10) / 10 : null,
-					failures: v.failures,
-				},
-			];
-		}),
-	);
+	const model = opts.includeAdaption && adaptionConfigured() && llm?.modelId ? llm.modelId : null;
+	const items: EvalItem[] = test.map((f) => ({ key: f.prediction.sessionHash, truth: f.label as Label, violation: isFlagged(f.label as Label), inc: JSON.parse(f.prediction.features) as IncidentRecord }));
+	const ev = await evaluate(items, settings.risk, model);
 	const bm = await prisma.adaptionBenchmark.create({
 		data: {
 			datasetVersion: latest?.version ?? null,
-			testSamples: test.length,
-			results: JSON.stringify({ ...results, modelVersionId: llm?.id ?? null, adaptionModel: llm?.modelId ?? null, riskConfig: settings.risk }),
-			notes: test.length < 30 ? `Small test set (n=${test.length}); metrics are not statistically reliable yet.` : null,
+			testSamples: items.length,
+			results: JSON.stringify({ kind: "heldout", ...ev.results, perCase: ev.perCase.map(({ timeline: _t, ...c }) => c), verdict: ev.verdict, fallbackReasons: ev.fallbackReasons, modelVersionId: llm?.id ?? null, adaptionModel: model, riskConfig: settings.risk }),
+			notes: items.length < 30 ? `Small test set (n=${items.length}); metrics are not statistically reliable yet.` : null,
 			createdById: actor.id,
 		},
 	});
-	if (llm && results.adaption?.metrics) await prisma.adaptionModelVersion.update({ where: { id: llm.id }, data: { metrics: JSON.stringify(results.adaption.metrics), benchmarkId: bm.id } });
-	await audit(actor, "run_benchmark", bm.id, { n: test.length, systems: Object.keys(results) });
-	return { ...bm, results };
+	if (llm && ev.results.adaption?.metrics) await prisma.adaptionModelVersion.update({ where: { id: llm.id }, data: { metrics: JSON.stringify(ev.results.adaption.metrics), benchmarkId: bm.id } });
+	await audit(actor, "run_benchmark", bm.id, { n: items.length, systems: Object.keys(ev.results) });
+	return { ...bm, results: ev.results, verdict: ev.verdict };
+}
+
+/**
+ * Scripted evaluation: 12 synthetic sessions labelled before testing (6 harmless
+ * or technical, 6 clear violations). Same cases for every system.
+ */
+export function scriptedItems(): EvalItem[] {
+	return SCRIPTED_CASES.map((c) => ({ key: c.id, title: c.title, scenario: c.scenario, truth: c.truth, violation: c.violation, inc: incidentForCase(c) }));
+}
+
+/** Database-free run of the scripted pilot (used by the CLI and tests). */
+export async function scriptedEvaluation(risk: RiskConfig, adaptionModel: string | null) {
+	return evaluate(scriptedItems(), risk, adaptionModel);
+}
+
+export async function runScriptedEvaluation(actor: Actor, opts: { includeAdaption: boolean }) {
+	const settings = await getSettings();
+	const llm = await prisma.adaptionModelVersion.findFirst({ where: { kind: "adaption-llm", status: { in: ["active", "candidate"] } }, orderBy: { createdAt: "desc" } });
+	const model = opts.includeAdaption && adaptionConfigured() ? (llm?.modelId ?? env.ADAPTION_MODEL ?? null) : null;
+	const ev = await scriptedEvaluation(settings.risk, model);
+	const items = scriptedItems();
+	const bm = await prisma.adaptionBenchmark.create({
+		data: {
+			datasetVersion: null,
+			testSamples: items.length,
+			results: JSON.stringify({ kind: "scripted", ...ev.results, perCase: ev.perCase, verdict: ev.verdict, fallbackReasons: ev.fallbackReasons, adaptionModel: model, riskConfig: settings.risk }),
+			notes: "Scripted synthetic sessions (6 harmless/technical, 6 violations), labelled before testing. Not real student data.",
+			createdById: actor.id,
+		},
+	});
+	await audit(actor, "run_scripted_evaluation", bm.id, { systems: Object.keys(ev.results) });
+	return { ...bm, results: ev.results, perCase: ev.perCase, verdict: ev.verdict, fallbackReasons: ev.fallbackReasons, adaptionModel: model };
 }
 
 /** Evaluation gate: a candidate replaces the active model only if it is at least as good on held-out data. */
@@ -545,9 +647,10 @@ export async function dashboard() {
 		prisma.adaptionDataset.findMany({ orderBy: { version: "desc" }, take: 10 }),
 		prisma.adaptionTrainingJob.findMany({ orderBy: { createdAt: "desc" }, take: 10 }),
 		prisma.adaptionModelVersion.findMany({ orderBy: { createdAt: "desc" } }),
-		prisma.adaptionBenchmark.findMany({ orderBy: { createdAt: "desc" }, take: 5 }),
+		prisma.adaptionBenchmark.findMany({ orderBy: { createdAt: "desc" }, take: 20 }),
 	]);
 	const lat = calls.map((c) => c.latencyMs).sort((a, b) => a - b);
+	const parsedBenchmarks = benchmarks.map((b) => ({ ...b, results: JSON.parse(b.results) as Record<string, unknown> }));
 	// Observed false-positive rate from human review of the primary system:
 	// flagged predictions that reviewers dismissed or marked technical.
 	const reviewedFlagged = fbs.filter((f) => f.label && f.prediction.source === primary && isFlagged(f.prediction.category as Label));
@@ -572,7 +675,10 @@ export async function dashboard() {
 		datasets,
 		jobs,
 		versions,
-		benchmarks: benchmarks.map((b) => ({ ...b, results: JSON.parse(b.results) })),
+		// Held-out benchmarks and the scripted pilot are different evaluations: never mix them in one table.
+		benchmarks: parsedBenchmarks.filter((b) => b.results.kind !== "scripted").slice(0, 5),
+		scriptedPilot: parsedBenchmarks.find((b) => b.results.kind === "scripted") ?? null,
+		scriptedCases: SCRIPTED_CASES.map(({ events: _e, ...c }) => c),
 		minTrainRows: MIN_TRAIN_ROWS,
 	};
 }

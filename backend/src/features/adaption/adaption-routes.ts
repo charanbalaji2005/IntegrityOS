@@ -92,6 +92,13 @@ router.post(
 		sendSuccess(res, await svc.runBenchmark(actor(req), b), "Benchmark complete", HTTP_STATUS.CREATED);
 	}),
 );
+router.post(
+	"/scripted-evaluation",
+	wrap(async (req, res) => {
+		const b = body(z.object({ includeAdaption: z.boolean().default(true) }), req);
+		sendSuccess(res, await svc.runScriptedEvaluation(actor(req), b), "Scripted pilot complete", HTTP_STATUS.CREATED);
+	}),
+);
 router.post("/versions/:id/activate", wrap(async (req, res) => sendSuccess(res, await svc.activateVersion(actor(req), p(req, "id")), "Activated")));
 router.post("/versions/rollback", wrap(async (req, res) => sendSuccess(res, await svc.rollback(actor(req)), "Rolled back")));
 

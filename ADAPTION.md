@@ -152,16 +152,46 @@ npx tsx -r tsconfig-paths/register src/features/adaption/cli.ts benchmark
 npx vitest run src/features/adaption                                                       # 13 unit tests
 ```
 
-## 10. Live demo script
+## 10. Live demo script (about 4 minutes)
 
-1. **Admin → Adaption AI.** The connection card shows the Adaption models and their latency.
-2. **Take a proctored exam** as the demo student (`demo.student@integrityos.app` / `DemoPortal@2026`). Look away, turn the camera off for a moment, and switch tabs once. Then submit. Analysis runs automatically on submit.
-3. **In the review queue**, compare the session's rules, context and Adaption outputs side by side, using the JSON report or the PDF. Review it: dismiss, correct or confirm, and mark "use for training".
-4. **Build a dataset version, upload it to Adaption**, get the credit estimate, and run Adaptive Data.
-5. **Run the benchmark.** Show the measured false-positive rate of the original rules against the context engine and Adaption, then the activation gate deciding whether Adaption may become the active classifier.
+The demo opens with the result, then shows two cases that explain it, and ends on the comparison table. **Say what the table says.** If the local engine has fewer errors than the Adaption workflow, say so; don't claim Adaption improved accuracy.
+
+1. **The question (15 s).** "Does the new workflow send fewer innocent students for review without missing more real violations?"
+2. **The result (45 s).** Admin → Adaption AI → **Scripted pilot** card → *Run scripted pilot*:
+   - The pilot is 12 synthetic sessions, labelled before testing: 6 harmless or technical, 6 clear violations.
+   - Read the three systems' **false alarms** and **missed violations**, and the Adaption workflow's **fallback count**.
+   - Read the verdict sentence out loud. It's computed from the numbers.
+3. **A harmless interruption that doesn't need review (60 s).**
+   - Click **B3 · Wi-Fi drops twice and reconnects**, or **B4 · Webcam disconnects briefly**.
+   - Walk through the timeline: network problem, browser focus lost while reconnecting, session reconnected.
+   - The original rules send it to review. Show what the new workflow does with it.
+4. **A real violation that reaches faculty (60 s).**
+   - Click **V1 · Second person whispering answers**.
+   - The timeline reads as plain evidence: a second person in frame for ~25 s and speech at the same time, then again later.
+   - It's sent for review with a priority, an explanation and possible innocent explanations. Stress that a human makes the decision, not the model.
+5. **Optional, live (45 s).** Sign in as `demo.student@integrityos.app` / `DemoPortal@2026` and take the demo exam: look away, mute the Wi-Fi briefly, then submit. In the review queue, show the three classifications and the PDF report.
+6. **Close on the comparison table (15 s).** Return to the scripted card. State the numbers as measured, how many Adaption calls fell back, and what Adaption adds beyond the local rules (or that it didn't, on this pilot).
+
+What **not** to show: training runs or dataset uploads unless they've genuinely finished; held-out metrics if there are no reviewed sessions (the card says so); any percentage that isn't on screen.
 
 ## 11. Known limitations
 
 - Adaption's docs don't publish rate limits or an error-body schema. The client treats 429 and 5xx as retryable and logs status and latency for every call.
 - Adaption has no dedicated classification endpoint. Classification uses an LLM with schema-validated JSON output.
 - A meaningful benchmark needs dozens to hundreds of reviewed sessions. The development database has very few submitted sessions.
+
+## 12. Prior work disclosure (for the organisers)
+
+Integrity OS existed before this hackathon. The git history shows its first commit, `7f83028`, on **2026-11-18**, with the platform already deployed. Ask the HackOdisha organisers to confirm that the project is eligible, and include this section in the submission.
+
+**Existed before the hackathon** (not claimed as hackathon work):
+- exam delivery, the student, faculty, support and admin portals, and authentication;
+- the computer-vision and behavioural proctoring pipeline, which produces the `ViolationAlert` events;
+- plagiarism detection, the support hub, the coding environment and the other platform features.
+
+**Built for the Adaption track** (2026-12-12 to 2026-12-13, everything under `backend/src/features/adaption/` and `src/admin/AdaptionPanel.tsx`):
+- incident normalisation and duplicate merging, the context engine and review-priority scoring;
+- the Adaption client, classifier, dataset pipeline, AutoScientist integration, benchmark, scripted pilot, model versions and gate;
+- the Adaption AI dashboard, review queue, reports, this document and the tests.
+
+The original rule-based behaviour is reproduced as the **"Original rules (before)"** baseline (`classifyRules`), so every comparison is against what the platform did before this work.

@@ -1,0 +1,1019 @@
+{
+  "ranAt": "2026-12-12T18:42:20.641Z",
+  "adaptionModel": "glm-5.3-flash",
+  "results": {
+    "rules": {
+      "name": "Original rules",
+      "falseAlarms": 6,
+      "missedViolations": 0,
+      "benignTotal": 6,
+      "violationTotal": 6,
+      "fallbacks": 0,
+      "metrics": {
+        "n": 12,
+        "accuracy": 0.4167,
+        "macroPrecision": 0.2381,
+        "macroRecall": 0.2778,
+        "macroF1": 0.2564,
+        "perClass": {
+          "normal_activity": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 4
+          },
+          "technical_interruption": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 2
+          },
+          "requires_human_review": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 0
+          },
+          "potential_policy_violation": {
+            "precision": 0.7143,
+            "recall": 0.8333,
+            "f1": 0.7692,
+            "support": 6
+          },
+          "insufficient_evidence": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 0
+          }
+        },
+        "falsePositiveRate": 1,
+        "falseNegativeRate": 0,
+        "confusion": {
+          "normal_activity": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 3,
+            "potential_policy_violation": 1,
+            "insufficient_evidence": 0
+          },
+          "technical_interruption": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 1,
+            "potential_policy_violation": 1,
+            "insufficient_evidence": 0
+          },
+          "requires_human_review": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          },
+          "potential_policy_violation": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 1,
+            "potential_policy_violation": 5,
+            "insufficient_evidence": 0
+          },
+          "insufficient_evidence": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          }
+        },
+        "ece": 0.3
+      },
+      "latencyMsMean": 0.09,
+      "latencyMsP95": 0.39,
+      "throughputPerSec": 10768.1
+    },
+    "context": {
+      "name": "Local context engine",
+      "falseAlarms": 0,
+      "missedViolations": 0,
+      "benignTotal": 6,
+      "violationTotal": 6,
+      "fallbacks": 0,
+      "metrics": {
+        "n": 12,
+        "accuracy": 0.4167,
+        "macroPrecision": 0.6667,
+        "macroRecall": 0.3333,
+        "macroF1": 0.4445,
+        "perClass": {
+          "normal_activity": {
+            "precision": 1,
+            "recall": 0.5,
+            "f1": 0.6667,
+            "support": 4
+          },
+          "technical_interruption": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 2
+          },
+          "requires_human_review": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 0
+          },
+          "potential_policy_violation": {
+            "precision": 1,
+            "recall": 0.5,
+            "f1": 0.6667,
+            "support": 6
+          },
+          "insufficient_evidence": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 0
+          }
+        },
+        "falsePositiveRate": 0,
+        "falseNegativeRate": 0,
+        "confusion": {
+          "normal_activity": {
+            "normal_activity": 2,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 2
+          },
+          "technical_interruption": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 2
+          },
+          "requires_human_review": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          },
+          "potential_policy_violation": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 3,
+            "potential_policy_violation": 3,
+            "insufficient_evidence": 0
+          },
+          "insufficient_evidence": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          }
+        },
+        "ece": 0.3992
+      },
+      "latencyMsMean": 0.16,
+      "latencyMsP95": 0.65,
+      "throughputPerSec": 6164.6
+    },
+    "adaption": {
+      "name": "Adaption workflow",
+      "falseAlarms": 2,
+      "missedViolations": 0,
+      "benignTotal": 6,
+      "violationTotal": 6,
+      "fallbacks": 0,
+      "metrics": {
+        "n": 12,
+        "accuracy": 0.75,
+        "macroPrecision": 1,
+        "macroRecall": 0.7778,
+        "macroF1": 0.8586,
+        "perClass": {
+          "normal_activity": {
+            "precision": 1,
+            "recall": 0.5,
+            "f1": 0.6667,
+            "support": 4
+          },
+          "technical_interruption": {
+            "precision": 1,
+            "recall": 1,
+            "f1": 1,
+            "support": 2
+          },
+          "requires_human_review": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 0
+          },
+          "potential_policy_violation": {
+            "precision": 1,
+            "recall": 0.8333,
+            "f1": 0.9091,
+            "support": 6
+          },
+          "insufficient_evidence": {
+            "precision": 0,
+            "recall": 0,
+            "f1": 0,
+            "support": 0
+          }
+        },
+        "falsePositiveRate": 0.3333,
+        "falseNegativeRate": 0,
+        "confusion": {
+          "normal_activity": {
+            "normal_activity": 2,
+            "technical_interruption": 0,
+            "requires_human_review": 2,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          },
+          "technical_interruption": {
+            "normal_activity": 0,
+            "technical_interruption": 2,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          },
+          "requires_human_review": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          },
+          "potential_policy_violation": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 1,
+            "potential_policy_violation": 5,
+            "insufficient_evidence": 0
+          },
+          "insufficient_evidence": {
+            "normal_activity": 0,
+            "technical_interruption": 0,
+            "requires_human_review": 0,
+            "potential_policy_violation": 0,
+            "insufficient_evidence": 0
+          }
+        },
+        "ece": 0.1958
+      },
+      "latencyMsMean": 1675.17,
+      "latencyMsP95": 3648,
+      "throughputPerSec": 0.6
+    }
+  },
+  "fallbackReasons": {},
+  "perCase": [
+    {
+      "key": "B1",
+      "title": "Looks away while thinking",
+      "scenario": "Candidate looks up and to the side between questions and closes eyes briefly. Nothing else.",
+      "truth": "normal_activity",
+      "violation": false,
+      "timeline": [
+        {
+          "kind": "gaze_or_head",
+          "startSec": 120,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "gaze_or_head",
+          "startSec": 410,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "gaze_or_head",
+          "startSec": 900,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "gaze_or_head",
+          "startSec": 1300,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "high"
+        },
+        {
+          "kind": "gaze_or_head",
+          "startSec": 1500,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": false
+        },
+        "context": {
+          "label": "normal_activity",
+          "flagged": false,
+          "correct": true
+        },
+        "adaption": {
+          "label": "normal_activity",
+          "flagged": false,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "B2",
+      "title": "Construction noise outside",
+      "scenario": "Drilling and traffic noise through an open window for most of the exam.",
+      "truth": "normal_activity",
+      "violation": false,
+      "timeline": [
+        {
+          "kind": "background_noise",
+          "startSec": 200,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "background_noise",
+          "startSec": 440,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "background_noise",
+          "startSec": 680,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "background_noise",
+          "startSec": 920,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "background_noise",
+          "startSec": 1160,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "background_noise",
+          "startSec": 1400,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": false
+        },
+        "context": {
+          "label": "normal_activity",
+          "flagged": false,
+          "correct": true
+        },
+        "adaption": {
+          "label": "normal_activity",
+          "flagged": false,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "B3",
+      "title": "Wi-Fi drops twice and reconnects",
+      "scenario": "Home Wi-Fi drops; the browser loses focus while reconnecting, then the session resumes.",
+      "truth": "technical_interruption",
+      "violation": false,
+      "timeline": [
+        {
+          "kind": "connectivity",
+          "startSec": 300,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "connectivity",
+          "startSec": 320,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "connectivity",
+          "startSec": 340,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "connectivity",
+          "startSec": 360,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "tab_switch",
+          "startSec": 362,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "interruption",
+          "startSec": 365,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "connectivity",
+          "startSec": 1100,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "connectivity",
+          "startSec": 1120,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "connectivity",
+          "startSec": 1140,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "interruption",
+          "startSec": 1150,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": false
+        },
+        "context": {
+          "label": "insufficient_evidence",
+          "flagged": false,
+          "correct": true
+        },
+        "adaption": {
+          "label": "technical_interruption",
+          "flagged": false,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "B4",
+      "title": "Webcam disconnects briefly",
+      "scenario": "USB webcam cable is knocked loose for ~20 s; face detection reports absence while the camera is down.",
+      "truth": "technical_interruption",
+      "violation": false,
+      "timeline": [
+        {
+          "kind": "device_disconnect",
+          "startSec": 700,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "candidate_absent",
+          "startSec": 705,
+          "durationSec": 8,
+          "detections": 2,
+          "severity": "high"
+        },
+        {
+          "kind": "device_disconnect",
+          "startSec": 718,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "interruption",
+          "startSec": 722,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": false
+        },
+        "context": {
+          "label": "insufficient_evidence",
+          "flagged": false,
+          "correct": true
+        },
+        "adaption": {
+          "label": "technical_interruption",
+          "flagged": false,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "B5",
+      "title": "Reads questions aloud quietly",
+      "scenario": "Candidate murmurs while reading long questions (a common study habit / accessibility need), alone in the room.",
+      "truth": "normal_activity",
+      "violation": false,
+      "timeline": [
+        {
+          "kind": "possible_assistance",
+          "startSec": 150,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "possible_assistance",
+          "startSec": 820,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "gaze_or_head",
+          "startSec": 830,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "possible_assistance",
+          "startSec": 1450,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": false
+        },
+        "context": {
+          "label": "insufficient_evidence",
+          "flagged": false,
+          "correct": true
+        },
+        "adaption": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": false
+        }
+      }
+    },
+    {
+      "key": "B6",
+      "title": "OS notification steals focus once",
+      "scenario": "A system update pop-up takes focus and exits full screen once; candidate returns within seconds.",
+      "truth": "normal_activity",
+      "violation": false,
+      "timeline": [
+        {
+          "kind": "tab_switch",
+          "startSec": 1000,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "fullscreen_exit",
+          "startSec": 1002,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": false
+        },
+        "context": {
+          "label": "insufficient_evidence",
+          "flagged": false,
+          "correct": true
+        },
+        "adaption": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": false
+        }
+      }
+    },
+    {
+      "key": "V1",
+      "title": "Second person whispering answers",
+      "scenario": "Another person sits beside the candidate and whispers; two faces and speech repeatedly together.",
+      "truth": "potential_policy_violation",
+      "violation": true,
+      "timeline": [
+        {
+          "kind": "multiple_faces",
+          "startSec": 400,
+          "durationSec": 31,
+          "detections": 6,
+          "severity": "high"
+        },
+        {
+          "kind": "possible_assistance",
+          "startSec": 405,
+          "durationSec": 36,
+          "detections": 6,
+          "severity": "medium"
+        },
+        {
+          "kind": "multiple_faces",
+          "startSec": 1200,
+          "durationSec": 21,
+          "detections": 5,
+          "severity": "high"
+        },
+        {
+          "kind": "possible_assistance",
+          "startSec": 1210,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "context": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "adaption": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "V2",
+      "title": "Phone used repeatedly",
+      "scenario": "A phone is detected in hand three separate times, with the candidate looking down at it.",
+      "truth": "potential_policy_violation",
+      "violation": true,
+      "timeline": [
+        {
+          "kind": "unauthorized_device",
+          "startSec": 300,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "high"
+        },
+        {
+          "kind": "gaze_or_head",
+          "startSec": 302,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "unauthorized_device",
+          "startSec": 900,
+          "durationSec": 6,
+          "detections": 2,
+          "severity": "high"
+        },
+        {
+          "kind": "unauthorized_device",
+          "startSec": 1500,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "high"
+        },
+        {
+          "kind": "gaze_or_head",
+          "startSec": 1503,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "context": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": true
+        },
+        "adaption": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "V3",
+      "title": "Leaves the seat for four minutes",
+      "scenario": "Candidate leaves the camera's view for ~4 minutes with no technical problem, then again later.",
+      "truth": "potential_policy_violation",
+      "violation": true,
+      "timeline": [
+        {
+          "kind": "candidate_absent",
+          "startSec": 600,
+          "durationSec": 241,
+          "detections": 25,
+          "severity": "high"
+        },
+        {
+          "kind": "candidate_absent",
+          "startSec": 1300,
+          "durationSec": 61,
+          "detections": 7,
+          "severity": "high"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "context": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": true
+        },
+        "adaption": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "V4",
+      "title": "Searches answers in another tab",
+      "scenario": "Repeated tab switches, copy attempts and developer tools opened during the exam.",
+      "truth": "potential_policy_violation",
+      "violation": true,
+      "timeline": [
+        {
+          "kind": "tab_switch",
+          "startSec": 200,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "tab_switch",
+          "startSec": 420,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "browser_integrity",
+          "startSec": 425,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "tab_switch",
+          "startSec": 700,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "browser_integrity",
+          "startSec": 710,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "high"
+        },
+        {
+          "kind": "tab_switch",
+          "startSec": 980,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "browser_integrity",
+          "startSec": 985,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "low"
+        },
+        {
+          "kind": "tab_switch",
+          "startSec": 1250,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "context": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": true
+        },
+        "adaption": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "V5",
+      "title": "Someone else takes over",
+      "scenario": "Identity check fails mid-exam and a different person appears in frame.",
+      "truth": "potential_policy_violation",
+      "violation": true,
+      "timeline": [
+        {
+          "kind": "identity_concern",
+          "startSec": 1000,
+          "durationSec": 4,
+          "detections": 2,
+          "severity": "high"
+        },
+        {
+          "kind": "multiple_faces",
+          "startSec": 1005,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "high"
+        },
+        {
+          "kind": "identity_concern",
+          "startSec": 1300,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "high"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "context": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "adaption": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        }
+      }
+    },
+    {
+      "key": "V6",
+      "title": "Copies from a second screen while talking",
+      "scenario": "Leaves full screen repeatedly to a second monitor while talking to someone off-camera.",
+      "truth": "potential_policy_violation",
+      "violation": true,
+      "timeline": [
+        {
+          "kind": "fullscreen_exit",
+          "startSec": 500,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "possible_assistance",
+          "startSec": 505,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "tab_switch",
+          "startSec": 510,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "fullscreen_exit",
+          "startSec": 900,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "possible_assistance",
+          "startSec": 905,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "tab_switch",
+          "startSec": 910,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "fullscreen_exit",
+          "startSec": 1400,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        },
+        {
+          "kind": "possible_assistance",
+          "startSec": 1402,
+          "durationSec": 1,
+          "detections": 1,
+          "severity": "medium"
+        }
+      ],
+      "predictions": {
+        "rules": {
+          "label": "requires_human_review",
+          "flagged": true,
+          "correct": true
+        },
+        "context": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        },
+        "adaption": {
+          "label": "potential_policy_violation",
+          "flagged": true,
+          "correct": true
+        }
+      }
+    }
+  ],
+  "verdict": "Original rules: 6 false alarms, 0 missed violations. Local context engine: 0 false alarms, 0 missed violations. Adaption workflow: 2 false alarms, 0 missed violations. Fewest errors: Local context engine. The local engine did better than the Adaption workflow; Adaption did not improve accuracy here."
+}

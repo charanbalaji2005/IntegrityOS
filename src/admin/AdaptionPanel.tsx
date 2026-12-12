@@ -81,12 +81,6 @@ export function AdaptionPanel() {
   }
 
   const conn = dash.connection;
-  const latestBm = dash.benchmarks?.[0];
-  const systems: [string, string][] = [
-    ["rules", "Original rule-based"],
-    ["context", "Context engine (local)"],
-    ["adaption", "Adaption LLM"],
-  ];
 
   return (
     <div className="w-full space-y-6">
@@ -203,68 +197,23 @@ export function AdaptionPanel() {
         )}
       </div>
 
-      {/* Benchmark */}
-      <div className={card}>
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-extrabold"><FlaskConical className="size-4" /> Before / after benchmark (held-out sessions)</h3>
-          <button className={btnDark} onClick={() => void run("bm", () => post("/benchmark", { includeAdaption: true }), "Benchmark complete")} disabled={!!busy}>
-            {busy === "bm" && <Loader2 className="size-3.5 animate-spin" />} Run benchmark
-          </button>
-        </div>
-        {!latestBm ? (
-          <p className="text-xs text-zinc-500">No benchmark yet. It needs human-reviewed sessions in the held-out test split; results are measured, never estimated.</p>
-        ) : (
-          <>
-            <p className="mb-2 text-[11px] text-zinc-500">
-              {new Date(latestBm.createdAt).toLocaleString()} · {latestBm.testSamples} held-out sessions{latestBm.notes ? ` · ${latestBm.notes}` : ""}
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b text-zinc-500">
-                    <th className="py-1.5">System</th>
-                    <th>n</th>
-                    <th>Accuracy</th>
-                    <th>Macro-F1</th>
-                    <th>Precision</th>
-                    <th>Recall</th>
-                    <th>False-pos.</th>
-                    <th>False-neg.</th>
-                    <th>ECE</th>
-                    <th>Latency</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {systems.map(([k, label]) => {
-                    const r = latestBm.results[k];
-                    const m = r?.metrics;
-                    return (
-                      <tr key={k} className="border-b border-zinc-50">
-                        <td className="py-1.5 font-semibold">{label}</td>
-                        {m ? (
-                          <>
-                            <td>{m.n}</td>
-                            <td>{pct(m.accuracy)}</td>
-                            <td>{num(m.macroF1)}</td>
-                            <td>{num(m.macroPrecision)}</td>
-                            <td>{num(m.macroRecall)}</td>
-                            <td>{pct(m.falsePositiveRate)}</td>
-                            <td>{pct(m.falseNegativeRate)}</td>
-                            <td>{num(m.ece)}</td>
-                            <td>{r.latencyMsMean} ms</td>
-                          </>
-                        ) : (
-                          <td colSpan={9} className="text-zinc-400">{k === "adaption" ? "Not run (Adaption not configured, or every call failed)" : "—"}</td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
+      {/* Evaluation: same cases for every system; two numbers that matter */}
+      <EvaluationCard
+        kind="scripted"
+        title="Scripted pilot: 12 synthetic sessions (6 harmless/technical, 6 violations)"
+        empty="Not run yet. Uses 12 synthetic sessions labelled before testing (no real student data)."
+        bm={dash.scriptedPilot ?? undefined}
+        busy={busy}
+        onRun={() => run("scripted", () => post("/scripted-evaluation", { includeAdaption: true }), "Scripted pilot complete")}
+      />
+      <EvaluationCard
+        kind="heldout"
+        title="Held-out benchmark: reviewed real sessions"
+        empty="Needs human-reviewed sessions in the held-out split; results are measured, never estimated."
+        bm={(dash.benchmarks as Json[])[0]}
+        busy={busy}
+        onRun={() => run("bm", () => post("/benchmark", { includeAdaption: true }), "Benchmark complete")}
+      />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Datasets & training */}
@@ -420,6 +369,136 @@ function SettingsBox({ settings, busy, onSave }: { settings: Json; busy: boolean
         ))}
       </div>
       <button className={btnDark} disabled={busy} onClick={() => void onSave({ liveClassification: s.liveClassification, analyzeOnSubmit: s.analyzeOnSubmit, retentionDays: s.retentionDays, risk: { bands: s.bands } })}>Save settings</button>
+    </div>
+  );
+}
+
+const SYSTEM_ORDER: [string, string][] = [
+  ["rules", "Original rules (before)"],
+  ["context", "Local context engine"],
+  ["adaption", "Adaption workflow"],
+];
+
+const KIND_TEXT: Record<string, string> = {
+  multiple_faces: "Second person in frame",
+  candidate_absent: "Candidate not visible",
+  unauthorized_device: "Phone / device detected",
+  tab_switch: "Left the exam tab",
+  fullscreen_exit: "Exited full screen",
+  possible_assistance: "Speech detected",
+  identity_concern: "Identity check failed",
+  browser_integrity: "Copy / dev-tools attempt",
+  device_disconnect: "Camera/mic dropped",
+  connectivity: "Network problem",
+  interruption: "Session reconnected",
+  gaze_or_head: "Looked away (context only)",
+  background_noise: "Background noise (context only)",
+  other: "Other signal",
+};
+
+const fmtSec = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+/** Leads with false alarms and missed violations: the two numbers that decide whether the new workflow is better. */
+function EvaluationCard({ kind, title, empty, bm, busy, onRun }: { kind: string; title: string; empty: string; bm?: Json; busy: string | null; onRun: () => Promise<unknown> }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const r = bm?.results as Json | undefined;
+  const rows = SYSTEM_ORDER.filter(([k]) => r?.[k]);
+  return (
+    <div className={card}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-extrabold"><FlaskConical className="size-4" /> {title}</h3>
+        <button className={btnDark} onClick={() => void onRun()} disabled={!!busy}>
+          {busy === (kind === "scripted" ? "scripted" : "bm") && <Loader2 className="size-3.5 animate-spin" />} {kind === "scripted" ? "Run scripted pilot" : "Run benchmark"}
+        </button>
+      </div>
+      {!r ? (
+        <p className="text-xs text-zinc-500">{empty}</p>
+      ) : (
+        <>
+          <p className="mb-3 text-[11px] text-zinc-500">
+            {new Date(bm!.createdAt).toLocaleString()} · {bm!.testSamples} sessions{r.adaptionModel ? ` · Adaption model ${r.adaptionModel}` : " · Adaption not run"}{bm!.notes ? ` · ${bm!.notes}` : ""}
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {rows.map(([k, label]) => {
+              const s = r[k];
+              const errors = s.falseAlarms + s.missedViolations;
+              return (
+                <div key={k} className={`rounded-xl border p-3 ${errors === 0 ? "border-emerald-200 bg-emerald-50/40" : "border-zinc-200"}`}>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">{label}</div>
+                  <div className="mt-2 flex gap-4">
+                    <div>
+                      <div className="text-2xl font-extrabold">{s.falseAlarms}<span className="text-sm font-semibold text-zinc-400">/{s.benignTotal}</span></div>
+                      <div className="text-[11px] text-zinc-600">false alarms<br />(innocent sent to review)</div>
+                    </div>
+                    <div>
+                      <div className="text-2xl font-extrabold">{s.missedViolations}<span className="text-sm font-semibold text-zinc-400">/{s.violationTotal}</span></div>
+                      <div className="text-[11px] text-zinc-600">missed violations<br />(never reached review)</div>
+                    </div>
+                  </div>
+                  {k === "adaption" && (
+                    <div className="mt-2 text-[11px] text-zinc-500">
+                      {s.fallbacks} of {bm!.testSamples} answered by the local fallback
+                      {s.fallbacks > 0 && r.fallbackReasons ? ` (${Object.keys(r.fallbackReasons).join("; ")})` : ""}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {r.verdict && <p className="mt-3 rounded-xl bg-zinc-50 px-3 py-2 text-[12px] text-zinc-800">{r.verdict}</p>}
+          {Array.isArray(r.perCase) && r.perCase.length > 0 && (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b text-zinc-500">
+                    <th className="py-1.5">Case</th>
+                    <th>Should reach review?</th>
+                    {rows.map(([k, label]) => <th key={k}>{label}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.perCase.map((c: Json) => (
+                    <React.Fragment key={c.key}>
+                      <tr className="cursor-pointer border-b border-zinc-50 hover:bg-zinc-50" onClick={() => setOpen(open === c.key ? null : c.key)}>
+                        <td className="py-1.5 font-semibold">{c.title ? `${c.key} · ${c.title}` : c.key.slice(0, 10)}</td>
+                        <td>{c.violation ? "Yes" : "No"}</td>
+                        {rows.map(([k]) => {
+                          const p = c.predictions?.[k];
+                          return (
+                            <td key={k} className={p?.correct ? "text-emerald-700" : "font-semibold text-rose-600"}>
+                              {p ? `${p.correct ? "✓" : "✗"} ${p.flagged ? "review" : "no review"}` : "—"}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {open === c.key && (
+                        <tr className="bg-zinc-50/60">
+                          <td colSpan={2 + rows.length} className="px-3 py-2">
+                            {c.scenario && <p className="mb-1.5 text-zinc-700">{c.scenario}</p>}
+                            {Array.isArray(c.timeline) && c.timeline.length > 0 ? (
+                              <ol className="space-y-0.5 font-mono text-[11px] text-zinc-700">
+                                {c.timeline.map((e: Json, i: number) => (
+                                  <li key={i}>
+                                    {fmtSec(e.startSec)} · {KIND_TEXT[e.kind] ?? e.kind} · ~{e.durationSec}s · {e.detections} detection{e.detections > 1 ? "s" : ""} · {e.severity}
+                                  </li>
+                                ))}
+                              </ol>
+                            ) : (
+                              <p className="text-zinc-500">No timeline stored for this case.</p>
+                            )}
+                            <p className="mt-1.5 text-zinc-500">Labels: {rows.map(([k, label]) => `${label}: ${LABEL_TEXT[c.predictions?.[k]?.label] ?? "—"}`).join(" · ")}</p>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-1.5 text-[10.5px] text-zinc-500">Click a case for its evidence timeline. “Review” = sent to a human (requires review or potential violation); it is never a verdict.</p>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
