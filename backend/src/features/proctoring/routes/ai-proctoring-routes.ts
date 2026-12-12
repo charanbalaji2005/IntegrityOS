@@ -11,6 +11,7 @@ import {
 	getReport,
 	getSession,
 	processFrame,
+	sentinelEvent,
 	startSession,
 } from "../controllers/ai-proctoring-controller";
 
@@ -22,6 +23,7 @@ router.use(requireAuth);
 router.post("/start-session", requireDesktopDevice, startSession);
 router.post("/calibrate", calibrateSession);
 router.post("/process-frame", processFrame);
+router.post("/sentinel-event", sentinelEvent);
 router.post("/end-session", endSession);
 router.get("/session/:id", getSession);
 router.get("/report/:attemptId", getReport);

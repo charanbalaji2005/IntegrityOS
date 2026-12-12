@@ -8,6 +8,12 @@ import { compileEvidenceInvestigation } from "../agents/evidence-agent";
 import { generateProctoringReport } from "../agents/report-agent";
 import { isAttemptFinal, loadAuthorizedAttempt } from "../services/attempt-access";
 import {
+	SentinelRateLimiter,
+	sentinelEventSchema,
+	sentinelTimeline,
+	sentinelTimestamp,
+} from "../services/sentinel-events";
+import {
 	normalizeBrowserTelemetry,
 	proctorPipeline,
 	proctorSessionRegistry,
@@ -15,6 +21,8 @@ import {
 
 /** ~4 MB of base64 — far above a 640x480 JPEG, small enough to stop abuse. */
 const MAX_FRAME_LENGTH = 4 * 1024 * 1024;
+/** Head roll beyond this (degrees from the calibrated posture) counts as a tilted head/neck. */
+const HEAD_TILT_DEGREES = 25;
 
 function readFrame(raw: unknown): string | undefined {
 	if (raw == null || raw === "") return undefined;
@@ -221,6 +229,23 @@ export async function processFrame(req: Request, res: Response): Promise<void> {
 				action: pipelineResult.action || "none",
 				message: pipelineResult.statusMessage,
 				warningCount: session.warningCount,
+				// Per-frame snapshot for the candidate's Sentinel (lets the browser verify
+				// a correction). `*Observable: false` means "no reading", never "clear".
+				live: {
+					faceObservable: Boolean(frame) && !pipelineResult.faceResult?.error,
+					faceCount: pipelineResult.faceResult?.faceCount ?? 0,
+					lookingAway: Boolean(pipelineResult.faceResult?.pose?.isLookingAway),
+					// Eyes / head / mouth signals for Sentinel's attention reminders (popups only).
+					eyesClosed: Boolean(pipelineResult.faceResult?.eyes?.eyesClosed),
+					// Head tilted toward a shoulder (neck), relative to the calibrated posture.
+					headTilted: Math.abs(pipelineResult.faceResult?.pose?.deltaRoll ?? 0) > HEAD_TILT_DEGREES,
+					mouthMoving: session.buffer.recentMouthMovement(),
+					objectsObservable: Boolean(frame) && pipelineResult.objectDetectorOk === true,
+					objects: (pipelineResult.objects ?? []).map((o) => ({
+						label: o.label,
+						confidence: Math.round(o.confidence * 100) / 100,
+					})),
+				},
 			},
 			"Frame processed successfully.",
 			HTTP_STATUS.OK,
@@ -366,13 +391,12 @@ export async function getSession(req: Request, res: Response): Promise<void> {
 	);
 }
 
-// 6. GET /api/ai-proctoring/report/:attemptId  (candidate or supervising faculty)
+// 6. GET /api/ai-proctoring/report/:attemptId  (supervising faculty / admin only)
+// The proctoring timeline, warnings and summary are review evidence; the
+// candidate never sees them (their marks and answer feedback come from
+// GET /api/assessments/attempts/:attemptId).
 export async function getReport(req: Request, res: Response): Promise<void> {
-	const attempt = await loadAuthorizedAttempt(
-		req.user,
-		readParam(req.params.attemptId),
-		"candidate-or-monitor",
-	);
+	const attempt = await loadAuthorizedAttempt(req.user, readParam(req.params.attemptId), "monitor");
 
 	const [timeline, violationsCount] = await Promise.all([
 		prisma.proctoringTimelineEvent.findMany({
@@ -557,4 +581,47 @@ export async function facultyWarning(req: Request, res: Response): Promise<void>
 	});
 
 	sendSuccess(res, null, "Warning dispatched successfully.", HTTP_STATUS.OK);
+}
+
+const sentinelLimiter = new SentinelRateLimiter();
+
+// POST /api/ai-proctoring/sentinel-event  (candidate only)
+// Integrity Sentinel: warning given / incident recorded / escalated / corrected.
+// Timeline + live monitors only; never changes score or exam status.
+export async function sentinelEvent(req: Request, res: Response): Promise<void> {
+	const parsed = sentinelEventSchema.safeParse(req.body ?? {});
+	if (!parsed.success) {
+		throw new AppError(
+			parsed.error.issues.map((i) => i.message).join("; "),
+			HTTP_STATUS.BAD_REQUEST,
+		);
+	}
+	const e = parsed.data;
+	const attempt = await loadAuthorizedAttempt(req.user, e.attemptId, "candidate");
+	assertActive(attempt);
+	if (!sentinelLimiter.allow(attempt.id)) {
+		throw new AppError("Too many Sentinel events; slow down.", HTTP_STATUS.TOO_MANY_REQUESTS);
+	}
+
+	const row = sentinelTimeline(e);
+	const timestamp = sentinelTimestamp(e.startedAt);
+	await prisma.proctoringTimelineEvent.create({
+		data: { attemptId: attempt.id, timestamp, ...row },
+	});
+
+	emitToAssessmentMonitors(attempt.assessmentId, attempt.student?.section, "proctor-sentinel", {
+		attemptId: attempt.id,
+		studentName: attempt.studentName,
+		rule: e.rule,
+		kind: e.kind,
+		category: e.category,
+		durationMs: e.durationMs,
+		occurrences: e.occurrences,
+		title: row.event,
+		details: row.details,
+		needsHuman: e.kind === "escalate" || e.kind === "hold_alert",
+		at: timestamp.toISOString(),
+	});
+
+	sendSuccess(res, { recorded: true }, "Sentinel event recorded.", HTTP_STATUS.CREATED);
 }

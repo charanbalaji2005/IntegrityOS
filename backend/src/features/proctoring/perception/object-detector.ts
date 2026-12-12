@@ -122,6 +122,29 @@ export async function detectSpatialObjects(
 	return result.objects;
 }
 
+/**
+ * COCO-SSD's own cut-off. `detect()` defaults to 0.5, which silently dropped
+ * every phone scored 0.38–0.5 before our per-class thresholds ever saw it —
+ * and a phone held in a hand on a 480×360 webcam frame usually scores there.
+ * We ask for everything ≥ 0.25 and apply per-class thresholds below.
+ */
+const DETECTOR_MIN_SCORE = 0.25;
+const MAX_BOXES = 30;
+
+/**
+ * Per-label minimum score. Phones are small and partly covered by fingers, so
+ * they get the lowest bar; the temporal state machine (confirmation window)
+ * filters one-frame false positives. Screens/TVs are large and often appear
+ * in the background, so they need more confidence.
+ */
+const MIN_SCORE: Record<DetectedSpatialObject["label"], number> = {
+	"Mobile Phone": 0.3,
+	Book: 0.4,
+	"Secondary Screen": 0.5,
+	"Audio Earphones": 0.4,
+	Other: 1,
+};
+
 async function runDetection(
 	base64Image: string,
 	frameWidth: number,
@@ -132,25 +155,38 @@ async function runDetection(
 	let tensor: tf.Tensor3D | null = null;
 	try {
 		tensor = base64ToTensor(base64Image);
-		const predictions = await cocoModel.detect(tensor as any);
+		// Use the real frame size for positions (clients send 480×360, not 640×480).
+		const [h, w] = tensor.shape;
+		const fw = w || frameWidth;
+		const fh = h || frameHeight;
+		const predictions = await cocoModel.detect(tensor as any, MAX_BOXES, DETECTOR_MIN_SCORE);
 
 		const relevantObjects: DetectedSpatialObject[] = [];
 
 		for (const p of predictions) {
 			const cls = p.class.toLowerCase();
 			let label: DetectedSpatialObject["label"] | null = null;
+			let minScore = 0;
 
-			if (cls === "cell phone" || cls === "phone" || cls === "remote") {
+			if (cls === "cell phone" || cls === "phone") {
 				label = "Mobile Phone";
+				minScore = MIN_SCORE["Mobile Phone"];
+			} else if (cls === "remote") {
+				// A phone held edge-on is frequently classified as "remote".
+				label = "Mobile Phone";
+				minScore = 0.4;
 			} else if (cls === "book" || cls === "paper") {
 				label = "Book";
+				minScore = MIN_SCORE.Book;
 			} else if (cls === "laptop" || cls === "tv" || cls === "monitor") {
 				label = "Secondary Screen";
+				minScore = MIN_SCORE["Secondary Screen"];
 			} else if (cls === "headphones" || cls === "earbuds" || cls === "headset") {
 				label = "Audio Earphones";
+				minScore = MIN_SCORE["Audio Earphones"];
 			}
 
-			if (label && p.score >= 0.38) {
+			if (label && p.score >= minScore) {
 				const [x, y, width, height] = p.bbox;
 				relevantObjects.push({
 					label,
@@ -162,12 +198,13 @@ async function runDetection(
 						width: Math.round(width),
 						height: Math.round(height),
 					},
-					relativePosition: calculateRelativePosition(x, y, width, height, frameWidth, frameHeight),
+					relativePosition: calculateRelativePosition(x, y, width, height, fw, fh),
 				});
 			}
 		}
 
-		return relevantObjects;
+		// Highest-confidence detection per label first (the graph uses the first match).
+		return relevantObjects.sort((a, b) => b.confidence - a.confidence);
 	} finally {
 		if (tensor) {
 			tensor.dispose();

@@ -1,4 +1,5 @@
 import type { CodeExecution } from "@prisma/client";
+import { env } from "@/config/env";
 import { HTTP_STATUS } from "@/constants/http-status";
 import { prisma } from "@/database";
 import { getIO } from "@/providers/socket";
@@ -146,6 +147,7 @@ export async function createExecution(input: CreateInput) {
 			where: { id: exec.id },
 			data: { status: "running", judgeTokens: JSON.stringify(tokens) },
 		});
+		ownedRuns.add(exec.id);
 		return executionDto(updated);
 	} catch (err) {
 		const msg =
@@ -166,10 +168,25 @@ export async function getExecutionForUser(id: string, userId: string) {
 	return executionDto(e);
 }
 
+/**
+ * Executions submitted by THIS process. With the local executor, results live in
+ * this process's memory, so another backend sharing the database must never
+ * collect them (it would report "unknown token" and fail the run). Judge0
+ * tokens are global, so any instance may poll those.
+ */
+const ownedRuns = new Set<string>();
+const localExecutor = () => env.CODE_EXECUTOR === "local";
+
 /** Polls Judge0 for in-flight executions and stores results. */
 async function pollOnce() {
+	// Runs abandoned by a process that died (any owner) are failed once stale.
+	await prisma.codeExecution.updateMany({
+		where: { status: { in: ["queued", "running"] }, createdAt: { lt: new Date(Date.now() - STALE_MS) }, ...(localExecutor() ? { id: { notIn: [...ownedRuns] } } : {}) },
+		data: { status: "failed", verdict: "infra_error", infraError: "The run was interrupted (server restarted). Please run again.", completedAt: new Date() },
+	});
+	if (localExecutor() && ownedRuns.size === 0) return;
 	const pending = await prisma.codeExecution.findMany({
-		where: { status: "running" },
+		where: { status: "running", ...(localExecutor() ? { id: { in: [...ownedRuns] } } : {}) },
 		take: 40,
 		orderBy: { createdAt: "asc" },
 	});
@@ -187,6 +204,7 @@ async function pollOnce() {
 				},
 			});
 			sampleCtx.delete(e.id);
+			ownedRuns.delete(e.id);
 			emit(failed);
 		}
 	}
@@ -279,6 +297,7 @@ async function pollOnce() {
 		}
 		const updated = await prisma.codeExecution.update({ where: { id: e.id }, data });
 		sampleCtx.delete(e.id);
+		ownedRuns.delete(e.id);
 		emit(updated);
 	}
 }
@@ -287,10 +306,12 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let busy = false;
 export function startExecutionPoller(intervalMs = 800) {
 	if (timer) return;
-	// Runs that were in flight before a restart lose their sample context; finish them as failed.
+	// Runs that were in flight before a restart lose their sample context; finish
+	// them as failed. Only stale ones: younger runs may belong to another live
+	// backend sharing this database.
 	void prisma.codeExecution
 		.updateMany({
-			where: { status: { in: ["queued", "running"] } },
+			where: { status: { in: ["queued", "running"] }, createdAt: { lt: new Date(Date.now() - STALE_MS) } },
 			data: {
 				status: "failed",
 				verdict: "infra_error",

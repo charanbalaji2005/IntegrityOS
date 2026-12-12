@@ -5,7 +5,7 @@ import {
   ClipboardCheck,
   Target,
   ShieldCheck,
-  AlertTriangle,
+  CheckCircle2,
   TrendingUp,
   TrendingDown,
   Lightbulb,
@@ -15,10 +15,8 @@ import {
   Info,
 } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts";
+import { evaluationRows } from "./AnswerEvaluationList";
 import {
-  VIOLATION_INFO,
-  violationLabel,
-  isConductViolation,
   hasAttempt,
   isFinished,
   scorePercent,
@@ -68,22 +66,23 @@ export function StudentAIInsights({ dbAssessments, verificationStatus, verificat
   const avgScore = avg(scores);
   const avgIntegrity = avg(integrities);
 
-  const allViolations = finished.flatMap(({ d }) => (d?.violations || []).filter(isConductViolation));
   const detailsLoaded = finished.filter(({ d }) => d).length;
-  const totalWarnings = finished.reduce((s, { d }) => s + (d?.warningCount ?? 0), 0);
 
-  const breakdown = useMemo(() => {
-    const map = new Map<string, { label: string; count: number; points: number; key: string }>();
-    allViolations.forEach((v) => {
-      const label = violationLabel(v.type);
-      const cur = map.get(label) || { label, count: 0, points: 0, key: v.type };
-      cur.count += 1;
-      cur.points += typeof v.riskScore === "number" ? v.riskScore : 0;
-      map.set(label, cur);
-    });
-    return [...map.values()].sort((x, y) => y.count - x.count || y.points - x.points);
-  }, [allViolations]);
-  const maxCount = breakdown[0]?.count ?? 1;
+  // Answer accuracy from the AI examiner's per-answer verdicts.
+  const accuracy = useMemo(
+    () =>
+      finished
+        .filter(({ d }) => d?.evaluationComplete)
+        .map(({ a, d }) => {
+          const rows = evaluationRows(d as StudentAttemptDetail);
+          return { id: String(a.attemptId), title: String(a.title), correct: rows.filter((r) => r.verdict === "correct").length, total: rows.length };
+        })
+        .filter((r) => r.total > 0)
+        .reverse(),
+    [finished],
+  );
+  const totalCorrect = accuracy.reduce((s, r) => s + r.correct, 0);
+  const totalQuestions = accuracy.reduce((s, r) => s + r.total, 0);
 
   const chartData = finished
     .map(({ a, d }, i) => ({
@@ -118,37 +117,24 @@ export function StudentAIInsights({ dbAssessments, verificationStatus, verificat
       action: { label: "Go to Live Sessions", tab: "Live Sessions" },
     });
   }
-  const last = finished[finished.length - 1];
-  if (last?.d) {
-    const lastV = (last.d.violations || []).filter(isConductViolation);
-    if (lastV.length === 0) {
-      tips.push({ tone: "good", title: "Clean last exam", body: `No proctoring flags were recorded in "${last.a.title}". Keep the same setup next time.` });
-    } else {
-      const counts = new Map<string, number>();
-      lastV.forEach((v) => counts.set(v.type, (counts.get(v.type) || 0) + 1));
-      const [topType, topCount] = [...counts.entries()].sort((x, y) => y[1] - x[1])[0];
-      tips.push({
-        tone: "warn",
-        title: `${topCount} × ${violationLabel(topType).toLowerCase()} flagged in your last exam`,
-        body: VIOLATION_INFO[topType]?.tip ?? "Review the flagged events in History to see what triggered them.",
-        action: { label: "View in History", tab: "History" },
-      });
-    }
+  const lastEval = accuracy[0];
+  if (lastEval) {
+    const missed = lastEval.total - lastEval.correct;
+    tips.push(
+      missed === 0
+        ? { tone: "good", title: `All ${lastEval.total} answers correct in "${lastEval.title}"`, body: "Excellent work. Keep revising the same way." }
+        : {
+            tone: "info",
+            title: `${missed} answer${missed > 1 ? "s" : ""} to review in "${lastEval.title}"`,
+            body: "Open History to see why each answer was right or wrong, with the AI examiner's explanation.",
+            action: { label: "View in History", tab: "History" },
+          },
+    );
   }
-  breakdown
-    .filter((b) => !last?.d || !(last.d.violations || []).some((v) => violationLabel(v.type) === b.label))
-    .slice(0, 2)
-    .forEach((b) => {
-      tips.push({
-        tone: "warn",
-        title: `${b.label}: ${b.count} time${b.count > 1 ? "s" : ""} across your exams`,
-        body: VIOLATION_INFO[b.key]?.tip ?? "Review these events in History.",
-      });
-    });
   const integ = finished.map(({ a }) => integrityOf(a)).filter((n): n is number => n !== null);
   if (integ.length >= 2) {
     const delta = integ[integ.length - 1] - integ[integ.length - 2];
-    if (delta <= -5) tips.push({ tone: "warn", title: `Integrity dropped ${Math.abs(delta)} points since your previous exam`, body: "Check the flagged events of your latest attempt and fix your setup (lighting, camera angle, notifications) before the next one." });
+    if (delta <= -5) tips.push({ tone: "warn", title: `Integrity dropped ${Math.abs(delta)} points since your previous exam`, body: "Before the next exam, check your setup: good lighting, camera at eye level, notifications off, and stay in the exam window." });
     else if (delta >= 5) tips.push({ tone: "good", title: `Integrity up ${delta} points since your previous exam`, body: "Your exam setup is improving. Keep it consistent." });
   }
   if (scores.length >= 2) {
@@ -161,8 +147,8 @@ export function StudentAIInsights({ dbAssessments, verificationStatus, verificat
         action: { label: "Open Integrity Reports", tab: "Integrity Reports" },
       });
   }
-  if (avgIntegrity !== null && avgIntegrity >= 90 && allViolations.length === 0 && finished.length >= 2) {
-    tips.push({ tone: "good", title: "Consistently excellent integrity", body: `Your average integrity is ${avgIntegrity} across ${integrities.length} exams with no flags recorded.` });
+  if (avgIntegrity !== null && avgIntegrity >= 90 && finished.length >= 2) {
+    tips.push({ tone: "good", title: "Consistently excellent integrity", body: `Your average integrity is ${avgIntegrity} across ${integrities.length} exams.` });
   }
 
   const kpis = [
@@ -170,10 +156,10 @@ export function StudentAIInsights({ dbAssessments, verificationStatus, verificat
     { label: "Average score", value: avgScore !== null ? `${avgScore}%` : "—", sub: scores.length ? `Across ${scores.length} graded` : "No graded exams yet", icon: Target },
     { label: "Average integrity", value: avgIntegrity !== null ? String(avgIntegrity) : "—", sub: integrities.length ? "Out of 100" : "No data yet", icon: ShieldCheck },
     {
-      label: "Proctoring flags",
-      value: detailsLoaded || finished.length === 0 ? String(allViolations.length) : "—",
-      sub: totalWarnings ? `${totalWarnings} warning${totalWarnings > 1 ? "s" : ""} issued` : detailsLoaded ? "Recorded events" : loading ? "Loading…" : "Unavailable",
-      icon: AlertTriangle,
+      label: "Answers correct",
+      value: totalQuestions ? `${Math.round((totalCorrect / totalQuestions) * 100)}%` : "—",
+      sub: totalQuestions ? `${totalCorrect} of ${totalQuestions} (AI evaluated)` : loading ? "Loading…" : "No evaluated exams yet",
+      icon: CheckCircle2,
     },
   ];
 
@@ -185,7 +171,7 @@ export function StudentAIInsights({ dbAssessments, verificationStatus, verificat
             <Sparkles className="size-5 text-[#1a1917]" aria-hidden /> AI Insights
           </h2>
           <p className="text-xs text-[#8a8a8a] mt-1 max-w-xl">
-            Personal insights computed from your own proctored attempts: scores, integrity index and the events the AI proctor recorded.
+            Personal insights computed from your own attempts: scores, integrity index and how many answers the AI examiner marked correct.
           </p>
         </div>
         {verificationStatus === "approved" && (
@@ -322,37 +308,37 @@ export function StudentAIInsights({ dbAssessments, verificationStatus, verificat
 
             {/* Breakdown */}
             <section className={`${card} p-5 xl:col-span-2`} aria-labelledby="breakdown-heading">
-              <h3 id="breakdown-heading" className="text-base font-bold text-[#1a1917]">What affected your integrity</h3>
-              <p className="text-xs text-[#8a8a8a] mt-0.5">Events recorded by the AI proctor across your finished exams.</p>
+              <h3 id="breakdown-heading" className="text-base font-bold text-[#1a1917]">Answer accuracy</h3>
+              <p className="text-xs text-[#8a8a8a] mt-0.5">Correct answers per exam, as evaluated by the AI examiner.</p>
               <div className="mt-4">
                 {loading && detailsLoaded === 0 ? (
                   <div className="flex items-center gap-2 text-xs text-[#8a8a8a] py-8 justify-center">
-                    <Loader2 className="size-4 animate-spin" aria-hidden /> Loading proctoring events…
+                    <Loader2 className="size-4 animate-spin" aria-hidden /> Loading your answers…
                   </div>
                 ) : finished.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-[#8a8a8a] border border-dashed border-[#dedede] rounded-xl">Finish an exam to see this breakdown.</div>
+                  <div className="py-8 text-center text-xs text-[#8a8a8a] border border-dashed border-[#dedede] rounded-xl">Finish an exam to see your accuracy.</div>
                 ) : detailsLoaded === 0 ? (
-                  <div className="py-8 text-center text-xs text-[#8a8a8a] border border-dashed border-[#dedede] rounded-xl px-4">Proctoring event details couldn't be loaded right now. Try again later.</div>
-                ) : breakdown.length === 0 ? (
-                  <div className="py-8 text-center rounded-xl bg-emerald-50/60 border border-emerald-100 px-4">
-                    <ShieldCheck className="size-6 text-emerald-600 mx-auto" aria-hidden />
-                    <p className="mt-2 text-sm font-semibold text-emerald-800">No proctoring flags recorded</p>
-                    <p className="text-xs text-emerald-700/80 mt-0.5">Nothing reduced your integrity in {detailsLoaded} exam{detailsLoaded > 1 ? "s" : ""}.</p>
+                  <div className="py-8 text-center text-xs text-[#8a8a8a] border border-dashed border-[#dedede] rounded-xl px-4">Answer details couldn't be loaded right now. Try again later.</div>
+                ) : accuracy.length === 0 ? (
+                  <div className="py-8 text-center rounded-xl bg-[#f6f6f6] border border-[#dedede] px-4">
+                    <ShieldCheck className="size-6 text-[#676767] mx-auto" aria-hidden />
+                    <p className="mt-2 text-sm font-semibold text-[#1a1917]">Evaluation in progress</p>
+                    <p className="text-xs text-[#8a8a8a] mt-0.5">Your answers appear here once the AI examiner has graded them.</p>
                   </div>
                 ) : (
                   <ul className="space-y-3">
-                    {breakdown.slice(0, 7).map((b) => (
-                      <li key={b.label}>
+                    {accuracy.slice(0, 7).map((b) => (
+                      <li key={b.id}>
                         <div className="flex items-center justify-between text-xs gap-2">
-                          <span className="font-semibold text-[#1a1917] truncate">{b.label}</span>
+                          <span className="font-semibold text-[#1a1917] truncate">{b.title}</span>
                           <span className="text-[#676767] shrink-0">
-                            {b.count}×{b.points > 0 ? ` · −${b.points} pts` : ""}
+                            {b.correct}/{b.total} correct
                           </span>
                         </div>
                         <div className="mt-1.5 h-2 rounded-full bg-[#f6f6f6] overflow-hidden" aria-hidden>
                           <motion.div
                             initial={{ width: 0 }}
-                            animate={{ width: `${Math.max(6, (b.count / maxCount) * 100)}%` }}
+                            animate={{ width: `${Math.max(4, (b.correct / b.total) * 100)}%` }}
                             transition={{ duration: 0.5, ease: "easeOut" }}
                             className="h-full rounded-full bg-[#1a1917]"
                           />

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { allowedLanguagesFor } from "../languages";
-import { type AiAnalysis, type GradeInput, grade, outputsMatch } from "../services/grading";
+import {
+	type AiAnalysis,
+	applyAiVerdict,
+	type GradeInput,
+	grade,
+	outputsMatch,
+} from "../services/grading";
 import { classify, normalizeResult } from "../services/judge0-client";
 import { parseCodingConfig, starterFor } from "../services/question-config";
 
@@ -139,6 +145,38 @@ describe("grading", () => {
 			}),
 		});
 		expect(g.aiMarks).toBe(2.25); // 3 marks × 3/4
+	});
+});
+
+describe("AI-only marking (applyAiVerdict)", () => {
+	const run = (input: GradeInput) => applyAiVerdict(grade(input), input);
+
+	it("AI says correct → full marks, not flagged", () => {
+		const g = run({ ...base, ai: ai({ correct: true }) });
+		expect(g.suggestedMarks).toBe(10);
+		expect(g.flagReasons).toEqual([]);
+	});
+
+	it("AI says incorrect → 0 marks, no partial credit from tests or rubric", () => {
+		const g = run({ ...base, testsPassed: 1, ai: ai({ correct: false, logicCorrect: false }) });
+		expect(g.suggestedMarks).toBe(0);
+		expect(g.testMarks).toBeNull();
+	});
+
+	it("no AI verdict → no marks, flagged ai_unavailable (no tests-only fallback)", () => {
+		expect(run({ ...base, ai: null }).suggestedMarks).toBeNull();
+		const g = run({ ...base, ai: ai({ correct: null }) });
+		expect(g.suggestedMarks).toBeNull();
+		expect(g.flagReasons[0]!.code).toBe("ai_unavailable");
+	});
+
+	it("verdict that contradicts the tests keeps the AI marks but is flagged", () => {
+		const a = run({ ...base, testsPassed: 1, ai: ai({ correct: true }) });
+		expect(a.suggestedMarks).toBe(10);
+		expect(a.flagReasons.some((f) => f.code === "contradictory_evidence")).toBe(true);
+		const b = run({ ...base, ai: ai({ correct: false }) });
+		expect(b.suggestedMarks).toBe(0);
+		expect(b.flagReasons.some((f) => f.code === "contradictory_evidence")).toBe(true);
 	});
 });
 

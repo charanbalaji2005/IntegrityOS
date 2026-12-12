@@ -5,6 +5,8 @@ import { Toaster } from "./components/ui/sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./components/ui/dialog";
 
 import { API_BASE_URL } from "./utils/api-client";
+import { flushViolationOutbox } from "./proctoring/report-violation";
+import { resumeRecordingUploads } from "./proctoring/recording-store";
 import { toast } from "sonner";
 import { motion, useMotionValue, useSpring, useTransform, AnimatePresence, MotionConfig } from "motion/react";
 import { SettingsCenter } from "./settings/SettingsCenter";
@@ -337,6 +339,14 @@ export default function App() {
     window.history.pushState({}, "", to);
     setCurrentPath(window.location.pathname);
   };
+
+  // Once signed in, deliver anything an earlier exam page left behind:
+  // queued proctoring warnings and buffered recording segments.
+  useEffect(() => {
+    if (!user?.id) return;
+    void flushViolationOutbox();
+    resumeRecordingUploads();
+  }, [user?.id]);
 
   useEffect(() => {
     const handlePopState = () => {

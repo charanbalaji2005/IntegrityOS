@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { type AgentHealth, type BrowserSignals, type CameraQuality, type NetworkSnapshot, useLatest } from "../types";
+import { type AgentHealth, type BrowserSignals, type CameraQuality, type LiveSnapshot, type NetworkSnapshot, useLatest } from "../types";
 import { detectDevToolsOpen } from "./keyboard-guard-agent";
 
 /** Cadence between the end of one frame analysis and the next capture. */
@@ -23,6 +23,8 @@ export interface VisionAgentHandlers {
   /** Server paused the exam (`ended` = session is closed for good). */
   onSuspend?: (message: string, ended: boolean) => void;
   onNotice?: (message: string) => void;
+  /** Return false for server event types another component already tells the candidate about. */
+  shouldToastEvent?: (eventType: string) => boolean;
 }
 
 /**
@@ -49,6 +51,7 @@ export function useVisionAgent(params: {
   const [cameraQuality, setCameraQuality] = useState<CameraQuality | null>(null);
   const [agentHealth, setAgentHealth] = useState<AgentHealth | null>(null);
   const [pose, setPose] = useState<{ gazeDirection?: string; isLookingAway?: boolean } | null>(null);
+  const [live, setLive] = useState<LiveSnapshot | null>(null);
   const [linkOk, setLinkOk] = useState(true);
   const [framesSent, setFramesSent] = useState(0);
   const failuresRef = useRef(0);
@@ -116,6 +119,7 @@ export function useVisionAgent(params: {
           if (data.quality) setCameraQuality(data.quality);
           if (data.agentHealth) setAgentHealth(data.agentHealth);
           setPose(data.pose ?? null);
+          setLive(data.live ? { ...data.live, at: Date.now() } : null);
 
           if (data.agentHealth?.faceDetector === "no_frame") h.onFaceStatus?.("No Camera");
           else if (data.quality && data.quality.usable === false) h.onFaceStatus?.("Camera Unusable");
@@ -127,7 +131,8 @@ export function useVisionAgent(params: {
           } else if (data.action === "warning") {
             const notice =
               data.newEvents?.[0]?.narrativeExplanation || data.message || "Please keep your attention on screen.";
-            toast.warning(`Proctor notice: ${notice}`);
+            const type: string | undefined = data.newEvents?.[0]?.type;
+            if (!type || h.shouldToastEvent?.(type) !== false) toast.warning(`Proctor notice: ${notice}`);
             h.onNotice?.(notice);
           }
         }
@@ -149,5 +154,5 @@ export function useVisionAgent(params: {
     };
   }, [active, attemptId, signalsRef, networkRef, captureRef, handlersRef]);
 
-  return { metrics, cameraQuality, agentHealth, pose, linkOk, framesSent };
+  return { metrics, cameraQuality, agentHealth, pose, live, linkOk, framesSent };
 }

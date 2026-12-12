@@ -24,6 +24,7 @@ import {
 	publishAssessment,
 	reEvaluateAttempt,
 	resetAttempt,
+	reviewDecision,
 	saveAttemptState,
 	startAttempt,
 	submitAttempt,
@@ -101,6 +102,12 @@ router.post(
 	requireRole("faculty", "admin"),
 	authorizeAttemptParam("monitor"),
 	resetAttempt,
+);
+router.post(
+	"/attempts/:attemptId/review-decision",
+	requireRole("faculty", "admin"),
+	authorizeAttemptParam("monitor"),
+	reviewDecision,
 );
 router.get(
 	"/attempts/:attemptId/audit",

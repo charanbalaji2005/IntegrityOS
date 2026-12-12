@@ -170,10 +170,11 @@ async function seedDemoAssessment(facultyId: string, facultyName: string) {
 			published: true,
 			availabilityStart: now,
 			availabilityEnd: end,
+			title: "Proctored Data Structures Quiz",
 		},
 		create: {
 			id: DEMO_ASSESSMENT_ID,
-			title: "Demo: Proctored Data Structures Quiz",
+			title: "Proctored Data Structures Quiz",
 			description:
 				"Seeded assessment for testing live AI proctoring (webcam, face, gaze, tab-switch and behaviour monitoring).",
 			duration: 30,

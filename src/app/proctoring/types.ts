@@ -53,6 +53,24 @@ export interface CameraQuality {
   faceVisibility: number;
 }
 
+/** Per-frame perception snapshot from /process-frame (`live`). */
+export interface LiveSnapshot {
+  /** False = the face detector had no reading this frame (not "no face"). */
+  faceObservable: boolean;
+  faceCount: number;
+  lookingAway: boolean;
+  /** Eyes closed this frame (eye aspect ratio). Absent on older servers. */
+  eyesClosed?: boolean;
+  /** Head tilted toward a shoulder beyond the calibrated posture. */
+  headTilted?: boolean;
+  /** Lips moving (or mouth held wide open) over the last few frames. */
+  mouthMoving?: boolean;
+  objectsObservable: boolean;
+  objects: { label: string; confidence: number }[];
+  /** Client receive time (ms). */
+  at: number;
+}
+
 /** Keeps a ref pointing at the latest value so long-lived listeners never go stale. */
 export function useLatest<T>(value: T) {
   const ref = useRef(value);

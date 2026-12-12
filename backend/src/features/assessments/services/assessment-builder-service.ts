@@ -539,7 +539,7 @@ export interface PublishIssue {
 	message: string;
 }
 
-function parseJson<T>(raw: string | null | undefined, fallback: T): T {
+export function parseJson<T>(raw: string | null | undefined, fallback: T): T {
 	if (!raw) return fallback;
 	try {
 		return JSON.parse(raw) as T;
@@ -548,7 +548,7 @@ function parseJson<T>(raw: string | null | undefined, fallback: T): T {
 	}
 }
 
-type StoredQuestion = {
+export type StoredQuestion = {
 	id: string;
 	type: string;
 	text: string;

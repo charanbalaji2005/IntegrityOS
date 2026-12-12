@@ -35,6 +35,7 @@ import SectionResults, { type CompletionEvent } from "../components/faculty/Sect
 import { analyzeLiveSessionWithGroq, GROQ_MODEL, type LiveSessionGroqAnalysis } from "../services/groq-service";
 import { toast } from "sonner";
 import SessionRecordingPlayer from "../components/SessionRecordingPlayer";
+import { ViolationClipsReview } from "../components/ViolationClipsReview";
 import LiveVideoWall from "../components/LiveVideoWall";
 import {
   ResponsiveContainer,
@@ -312,6 +313,14 @@ export default function FacultyPortalView({ user, session, handleLogout }: Facul
       if (telemetry.isOnline !== undefined) patch.isOnline = telemetry.isOnline;
       if (telemetry.requiresHumanReview !== undefined) patch.requiresHumanReview = telemetry.requiresHumanReview;
       patchAttempt(telemetry.attemptId, patch);
+    });
+
+    // Integrity Sentinel: warnings given to the candidate, corrections and escalations.
+    socket.on("proctor-sentinel", (d: any) => {
+      setProctorAttempts((prev) =>
+        prev.map((att) => (att.id === d.attemptId ? { ...att, sentinelEvents: [d, ...(att.sentinelEvents || [])].slice(0, 6) } : att)),
+      );
+      if (d.kind === "escalate") toast.warning(`${d.studentName || "A candidate"}: ${d.title}. Please review the live feed.`);
     });
 
     socket.on("student-online", (data: any) => {
@@ -1244,6 +1253,26 @@ Reason (recorded in the audit timeline):`,
                           </div>
                         )}
 
+                        {/* Integrity Sentinel: what the candidate was told, and whether they corrected it */}
+                        {att.sentinelEvents && att.sentinelEvents.length > 0 && (
+                          <div className="mx-3 mt-3 p-2.5 rounded-xl border border-[#dedede] bg-white space-y-1.5">
+                            <span className="text-[10px] font-bold text-[#8a8a8a] uppercase tracking-wider block">Integrity Sentinel</span>
+                            {att.sentinelEvents.map((e: any, i: number) => (
+                              <div key={`${e.at}-${i}`} className="flex gap-1.5 items-start text-[11px]">
+                                <span
+                                  className={`mt-1 size-1.5 rounded-full shrink-0 ${
+                                    e.kind === "escalate" ? "bg-rose-500" : e.kind === "resolved" ? "bg-emerald-500" : e.category === "technical" ? "bg-zinc-400" : "bg-amber-500"
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <span className="font-bold">{e.title}</span>
+                                  <p className="text-[10px] text-[#676767] leading-tight">{e.details}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
                         {/* Alert / Violation History Log */}
                         <div className="p-4 bg-[#f6f6f6]/30 flex-1 border-b border-[#dedede]/40 max-h-36 overflow-y-auto space-y-2">
                           <span className="text-[10px] font-bold text-[#8a8a8a] uppercase tracking-wider block">Real-Time Violation Alerts</span>
@@ -1723,6 +1752,17 @@ Reason (recorded in the audit timeline):`,
                         key={selectedAttempt.id}
                         attemptId={selectedAttempt.id}
                         violations={selectedAttempt.violations ?? []}
+                      />
+                      <ViolationClipsReview
+                        key={`clips-${selectedAttempt.id}`}
+                        attemptId={selectedAttempt.id}
+                        attemptStatus={selectedAttempt.status}
+                        violations={selectedAttempt.violations ?? []}
+                        onDecision={(decision) => {
+                          if (decision !== "allow_retake") return;
+                          setSelectedAttempt((cur: any) => (cur && cur.id === selectedAttempt.id ? { ...cur, status: "reset" } : cur));
+                          setEvalAttempts((list) => list.map((a: any) => (a.id === selectedAttempt.id ? { ...a, status: "reset" } : a)));
+                        }}
                       />
                       <div className="bg-white border border-[#dedede] rounded-2xl p-5 shadow-sm space-y-4">
                         <h4 className="text-sm font-bold border-b pb-2">Integrity Summary</h4>

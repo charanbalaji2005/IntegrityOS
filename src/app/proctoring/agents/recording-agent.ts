@@ -1,21 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { addRecordingSegment, getRecordingStats, subscribeRecordingStats } from "../recording-store";
 
 /** Each segment is a complete, independently playable file. */
 export const SEGMENT_MS = 30_000;
 const VIDEO_BITS_PER_SECOND = 300_000;
 const AUDIO_BITS_PER_SECOND = 32_000;
-const MAX_BACKOFF_MS = 30_000;
 
 export type RecordingStatus = "idle" | "starting" | "recording" | "unsupported" | "error";
-
-interface PendingSegment {
-  localIndex: number;
-  blob: Blob;
-  startedAt: number;
-  durationMs: number;
-  hasAudio: boolean;
-  tries: number;
-}
 
 function pickMimeType(withAudio: boolean): string | null {
   if (typeof MediaRecorder === "undefined") return null;
@@ -25,16 +16,15 @@ function pickMimeType(withAudio: boolean): string | null {
   return candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? null;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 /**
  * Recording Agent.
  * Records the WHOLE exam session (not only rule violations) from the moment
  * the exam starts until it ends. The camera (and, when the assessment enables
  * microphone analysis, the microphone) is recorded in 30-second segments; each
- * segment is a standalone file uploaded to the backend with a retrying queue,
- * so a network drop delays upload but does not lose footage while the page
- * stays open. Uploads keep running after submit until the queue drains.
+ * segment is a standalone file. Segments are handed to the recording store,
+ * which buffers them in IndexedDB and uploads them to the backend (stored on
+ * the server's local disk). Buffered segments survive network drops, reloads
+ * and closed tabs, and keep uploading after submit until the queue drains.
  */
 export function useRecordingAgent(params: {
   active: boolean;
@@ -44,82 +34,13 @@ export function useRecordingAgent(params: {
 }) {
   const { active, attemptId, stream, includeAudio } = params;
   const [status, setStatus] = useState<RecordingStatus>("idle");
-  const [uploaded, setUploaded] = useState(0);
-  const [pending, setPending] = useState(0);
-  const [failed, setFailed] = useState(0);
   const [recordedMs, setRecordedMs] = useState(0);
+  const [stats, setStats] = useState(() => getRecordingStats(attemptId));
 
-  // Per-page state that must survive effect restarts (e.g. camera reconnect).
-  const queueRef = useRef<PendingSegment[]>([]);
-  const nextLocalIndexRef = useRef(0);
-  const sequenceBaseRef = useRef<number | null>(null);
-  const drainingRef = useRef(false);
-  const attemptRef = useRef(attemptId);
-  attemptRef.current = attemptId;
-
-  const fetchSequenceBase = async (id: string): Promise<number | null> => {
-    try {
-      const res = await fetch(`/api/proctoring/recordings/${id}/status`, { cache: "no-store" });
-      if (!res.ok) return null;
-      const body = await res.json();
-      const n = Number(body?.data?.nextSequence);
-      return Number.isInteger(n) && n >= 0 ? n : null;
-    } catch {
-      return null;
-    }
-  };
-
-  /** Uploads queued segments in order; never cancelled by unmount. */
-  const drain = async () => {
-    if (drainingRef.current) return;
-    drainingRef.current = true;
-    try {
-      while (queueRef.current.length > 0) {
-        const id = attemptRef.current;
-        if (!id) break;
-        if (sequenceBaseRef.current === null) {
-          sequenceBaseRef.current = await fetchSequenceBase(id);
-          if (sequenceBaseRef.current === null) {
-            await sleep(5000);
-            continue;
-          }
-        }
-
-        const seg = queueRef.current[0];
-        const form = new FormData();
-        const ext = seg.blob.type.includes("mp4") ? "mp4" : "webm";
-        form.append("sequence", String(sequenceBaseRef.current + seg.localIndex));
-        form.append("startedAt", String(seg.startedAt));
-        form.append("durationMs", String(seg.durationMs));
-        form.append("hasAudio", String(seg.hasAudio));
-        form.append("segment", seg.blob, `segment-${seg.localIndex}.${ext}`);
-
-        let outcome: "ok" | "retry" | "drop" = "retry";
-        try {
-          const res = await fetch(`/api/proctoring/recordings/${id}/segments`, { method: "POST", body: form });
-          if (res.ok) outcome = "ok";
-          else if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-            outcome = "drop";
-            console.error(`[recording] Segment ${seg.localIndex} rejected (${res.status}).`);
-          }
-        } catch {
-          outcome = "retry";
-        }
-
-        if (outcome === "retry") {
-          seg.tries += 1;
-          await sleep(Math.min(2000 * 2 ** (seg.tries - 1), MAX_BACKOFF_MS));
-          continue;
-        }
-        queueRef.current.shift();
-        setPending(queueRef.current.length);
-        if (outcome === "ok") setUploaded((n) => n + 1);
-        else setFailed((n) => n + 1);
-      }
-    } finally {
-      drainingRef.current = false;
-    }
-  };
+  useEffect(() => {
+    setStats(getRecordingStats(attemptId));
+    return subscribeRecordingStats(() => setStats(getRecordingStats(attemptId)));
+  }, [attemptId]);
 
   useEffect(() => {
     if (!active || !attemptId || !stream) {
@@ -134,20 +55,15 @@ export function useRecordingAgent(params: {
     let segmentTimer: ReturnType<typeof setTimeout> | null = null;
     let micStream: MediaStream | null = null;
 
-    const enqueue = (seg: Omit<PendingSegment, "tries" | "localIndex">) => {
-      queueRef.current.push({ ...seg, localIndex: nextLocalIndexRef.current++, tries: 0 });
-      setPending(queueRef.current.length);
+    const enqueue = (seg: { blob: Blob; startedAt: number; durationMs: number; hasAudio: boolean }) => {
       setRecordedMs((ms) => ms + seg.durationMs);
-      void drain();
+      void addRecordingSegment({ attemptId, ...seg }).catch((err) =>
+        console.error("[recording] Could not save segment:", err),
+      );
     };
 
     const start = async () => {
       setStatus("starting");
-      if (sequenceBaseRef.current === null) {
-        void fetchSequenceBase(attemptId).then((n) => {
-          if (n !== null && sequenceBaseRef.current === null) sequenceBaseRef.current = n;
-        });
-      }
 
       if (includeAudio) {
         try {
@@ -225,5 +141,5 @@ export function useRecordingAgent(params: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, attemptId, stream, includeAudio]);
 
-  return { status, uploaded, pending, failed, recordedMs };
+  return { status, uploaded: stats.uploaded, pending: stats.pending, failed: stats.failed, recordedMs };
 }

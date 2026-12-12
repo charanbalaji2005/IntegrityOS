@@ -94,10 +94,366 @@ async function upsertDemoUser(acc: (typeof DEMO_ACCOUNTS)[DemoPortal], passwordH
 	return user;
 }
 
-const DEMO_EXAM_ID = "demo-live-ai-proctored-exam";
+interface DemoQuestion {
+	type: "multiple-choice" | "descriptive" | "coding";
+	text: string;
+	options?: string[];
+	correctAnswer: string;
+	points: number;
+	difficulty: "easy" | "medium" | "hard";
+	config?: Record<string, unknown>;
+	/** Examiner notes: helps the AI judge explain why an answer is right or wrong. */
+	explanation?: string;
+}
 
-/** One live, AI-proctored exam owned by demo faculty (MCQ, written and coding). */
-async function ensureDemoExam(facultyId: string, facultyName: string) {
+const mcq = (
+	text: string,
+	options: string[],
+	correctAnswer: string,
+	explanation: string,
+	difficulty: DemoQuestion["difficulty"] = "easy",
+	points = 2,
+): DemoQuestion => ({ type: "multiple-choice", text, options, correctAnswer, explanation, difficulty, points });
+
+interface DemoExam {
+	id: string;
+	title: string;
+	description: string;
+	duration: number;
+	questions: DemoQuestion[];
+}
+
+const coding = (language: string, sampleInput: string, sampleOutput: string, testCases: { input: string; output: string; hidden: boolean }[]) => ({
+	language,
+	sampleInput,
+	sampleOutput,
+	testCases,
+	timeLimitMs: 2000,
+	memoryLimitMb: 256,
+});
+
+/** Live, AI-proctored exams owned by demo faculty. Every one runs the full proctoring pipeline. */
+const DEMO_EXAMS: DemoExam[] = [
+	// ───── Quick AI-proctored quizzes (MCQ, instant AI evaluation) ─────
+	{
+		id: "quiz-data-structures",
+		title: "Data Structures Quiz",
+		description:
+			"AI-proctored quiz on arrays, stacks, queues, trees and hashing. Answers are evaluated by the AI examiner right after you submit.",
+		duration: 10,
+		questions: [
+			mcq(
+				"Which data structure follows Last-In, First-Out (LIFO) order?",
+				["Queue", "Stack", "Linked list", "Heap"],
+				"Stack",
+				"A stack removes the most recently pushed element first (push/pop at the top). A queue is FIFO.",
+			),
+			mcq(
+				"What is the worst-case time complexity of searching a balanced binary search tree with n nodes?",
+				["O(1)", "O(log n)", "O(n)", "O(n log n)"],
+				"O(log n)",
+				"A balanced BST keeps its height near log2(n), and a search walks one root-to-leaf path.",
+				"medium",
+			),
+			mcq(
+				"Which traversal of a binary search tree visits the keys in sorted order?",
+				["Pre-order", "In-order", "Post-order", "Level-order"],
+				"In-order",
+				"In-order visits left subtree, node, right subtree; for a BST that is ascending key order.",
+			),
+			mcq(
+				"In a hash table, what is a collision?",
+				[
+					"Two keys hashing to the same bucket",
+					"The table running out of memory",
+					"A key that hashes to a negative index",
+					"Deleting a key that does not exist",
+				],
+				"Two keys hashing to the same bucket",
+				"A collision occurs when different keys produce the same hash index; it is resolved by chaining or open addressing.",
+			),
+			mcq(
+				"Which data structure is best suited to implement a priority queue?",
+				["Stack", "Binary heap", "Singly linked list", "Array sorted once at creation"],
+				"Binary heap",
+				"A binary heap gives O(log n) insert and extract-min/max, which is what a priority queue needs.",
+				"medium",
+			),
+		],
+	},
+	{
+		id: "quiz-java-oop",
+		title: "Object-Oriented Programming Quiz",
+		description:
+			"AI-proctored quiz on classes, inheritance, polymorphism and encapsulation, with instant AI feedback.",
+		duration: 10,
+		questions: [
+			mcq(
+				"Which OOP principle hides an object's internal state and exposes it only through methods?",
+				["Inheritance", "Encapsulation", "Polymorphism", "Abstraction by subclassing"],
+				"Encapsulation",
+				"Encapsulation bundles data with the methods that operate on it and restricts direct access (e.g. private fields with getters/setters).",
+			),
+			mcq(
+				"Method overriding is an example of which kind of polymorphism?",
+				["Compile-time (static)", "Run-time (dynamic)", "Parametric only", "None, it is inheritance"],
+				"Run-time (dynamic)",
+				"With overriding, the method that runs is chosen at run time from the object's actual class (dynamic dispatch).",
+				"medium",
+			),
+			mcq(
+				"In Java, which keyword is used to inherit from a class?",
+				["implements", "extends", "inherits", "super"],
+				"extends",
+				"A class extends one superclass; it implements interfaces.",
+			),
+			mcq(
+				"What is an abstract class?",
+				[
+					"A class that cannot be instantiated and may contain abstract methods",
+					"A class with only static methods",
+					"A class that has no constructor",
+					"A class that cannot be extended",
+				],
+				"A class that cannot be instantiated and may contain abstract methods",
+				"An abstract class is a partial implementation: you cannot create it directly, and subclasses must implement its abstract methods. A class that cannot be extended is final.",
+				"medium",
+			),
+			mcq(
+				"Defining several methods with the same name but different parameter lists in one class is called…",
+				["Overriding", "Overloading", "Shadowing", "Hiding"],
+				"Overloading",
+				"Overloading is resolved at compile time from the parameter list; overriding replaces a superclass method with the same signature.",
+			),
+		],
+	},
+	{
+		id: "quiz-python-basics",
+		title: "Python Fundamentals Quiz",
+		description:
+			"AI-proctored quiz on Python data types, control flow and built-ins, evaluated instantly by the AI examiner.",
+		duration: 10,
+		questions: [
+			mcq(
+				"What does len([1, [2, 3], 4]) return?",
+				["2", "3", "4", "Error"],
+				"3",
+				"len counts top-level elements: 1, the nested list [2, 3], and 4, so the result is 3.",
+			),
+			mcq(
+				"Which of these Python types is immutable?",
+				["list", "dict", "set", "tuple"],
+				"tuple",
+				"Tuples cannot be changed after creation; lists, dicts and sets can be modified in place.",
+			),
+			mcq(
+				"What is the output of print(7 // 2)?",
+				["3.5", "3", "4", "3.0"],
+				"3",
+				"// is floor division; 7 // 2 is 3 for integers. / would give 3.5.",
+			),
+			mcq(
+				"Which keyword is used to define a function in Python?",
+				["func", "def", "function", "lambda only"],
+				"def",
+				"Functions are defined with def name(params):. lambda creates small anonymous functions.",
+			),
+			mcq(
+				"What does the expression 'a' in {'a': 1, 'b': 2} evaluate to?",
+				["True", "False", "1", "KeyError"],
+				"True",
+				"The in operator on a dict checks the keys; 'a' is a key, so the result is True.",
+				"medium",
+			),
+		],
+	},
+	{
+		id: "quiz-computer-networks",
+		title: "Computer Networks Quiz",
+		description:
+			"AI-proctored quiz on the OSI model, TCP/UDP, IP addressing and DNS, with instant AI evaluation.",
+		duration: 10,
+		questions: [
+			mcq(
+				"Which protocol translates a domain name such as example.com into an IP address?",
+				["DHCP", "DNS", "ARP", "FTP"],
+				"DNS",
+				"DNS resolves names to IP addresses. ARP maps IP to MAC addresses; DHCP assigns IP addresses.",
+			),
+			mcq(
+				"Which transport protocol is connectionless and does not guarantee delivery?",
+				["TCP", "UDP", "HTTP", "SMTP"],
+				"UDP",
+				"UDP sends datagrams without a handshake, acknowledgements or retransmission; TCP is connection-oriented and reliable.",
+			),
+			mcq(
+				"How many bits are in an IPv4 address?",
+				["16", "32", "64", "128"],
+				"32",
+				"IPv4 addresses are 32 bits (four octets); IPv6 addresses are 128 bits.",
+			),
+			mcq(
+				"At which OSI layer do routers primarily operate?",
+				["Data link", "Network", "Transport", "Application"],
+				"Network",
+				"Routers forward packets using IP addresses, which is layer 3 (network). Switches work mainly at layer 2.",
+				"medium",
+			),
+			mcq(
+				"What does the TCP three-way handshake consist of?",
+				["SYN, SYN-ACK, ACK", "SYN, ACK, FIN", "HELLO, ACK, DATA", "REQ, RESP, CLOSE"],
+				"SYN, SYN-ACK, ACK",
+				"The client sends SYN, the server replies SYN-ACK, and the client confirms with ACK before data flows.",
+				"medium",
+			),
+		],
+	},
+	{
+		id: "demo-live-ai-proctored-exam",
+		title: "Live AI-Proctored Assessment",
+		description:
+			"Try the full exam flow: identity check, live webcam AI proctoring (face, gaze, tab-switch, behaviour), MCQ, written and coding questions, then AI evaluation.",
+		duration: 30,
+		questions: [
+			{
+				type: "multiple-choice",
+				text: "Which data structure gives O(1) average-time lookup by key?",
+				options: ["Linked list", "Hash table", "Binary heap", "Stack"],
+				correctAnswer: "Hash table",
+				points: 2,
+				difficulty: "easy",
+			},
+			{
+				type: "descriptive",
+				text: "Explain the difference between a process and a thread, with one example of when you would prefer each.",
+				correctAnswer:
+					"A process has its own address space; threads share their process's memory. Use processes for isolation (e.g. browser tabs), threads for lightweight concurrency sharing data (e.g. a web server handling requests).",
+				points: 5,
+				difficulty: "medium",
+			},
+			{
+				type: "coding",
+				text: "Write a program that reads an integer N and prints N! (factorial).\n\nInput: one integer 0 ≤ N ≤ 20\nOutput: N!",
+				correctAnswer: "Read n, multiply 1..n into a 64-bit integer, print it.",
+				points: 10,
+				difficulty: "easy",
+				config: coding("python", "5", "120", [
+					{ input: "5", output: "120", hidden: false },
+					{ input: "0", output: "1", hidden: true },
+					{ input: "10", output: "3628800", hidden: true },
+					{ input: "20", output: "2432902008176640000", hidden: true },
+				]),
+			},
+		],
+	},
+	{
+		id: "demo-proctored-dbms-quiz",
+		title: "Proctored DBMS Quiz",
+		description: "A short AI-proctored quiz on relational databases: normalisation, keys, joins and transactions.",
+		duration: 15,
+		questions: [
+			{
+				type: "multiple-choice",
+				text: "Which normal form removes transitive dependencies on the primary key?",
+				options: ["1NF", "2NF", "3NF", "BCNF"],
+				correctAnswer: "3NF",
+				points: 2,
+				difficulty: "easy",
+			},
+			{
+				type: "multiple-choice",
+				text: "Which ACID property guarantees that a committed transaction survives a crash?",
+				options: ["Atomicity", "Consistency", "Isolation", "Durability"],
+				correctAnswer: "Durability",
+				points: 2,
+				difficulty: "easy",
+			},
+			{
+				type: "multiple-choice",
+				text: "Which join returns every row of the left table, with NULLs where the right table has no match?",
+				options: ["INNER JOIN", "LEFT OUTER JOIN", "CROSS JOIN", "SELF JOIN"],
+				correctAnswer: "LEFT OUTER JOIN",
+				points: 2,
+				difficulty: "easy",
+			},
+			{
+				type: "descriptive",
+				text: "What is the difference between a primary key and a foreign key? Give a two-table example.",
+				correctAnswer:
+					"A primary key uniquely identifies each row of its table; a foreign key is a column that references another table's primary key. Example: orders.customer_id references customers.id.",
+				points: 4,
+				difficulty: "medium",
+			},
+		],
+	},
+	{
+		id: "demo-proctored-python-lab",
+		title: "Proctored Python Coding Lab",
+		description: "Two AI-proctored coding problems run in the sandbox, with hidden test cases.",
+		duration: 40,
+		questions: [
+			{
+				type: "coding",
+				text: "Read a line of text and print it reversed.\n\nInput: one line\nOutput: the same line, reversed",
+				correctAnswer: "print(input()[::-1])",
+				points: 8,
+				difficulty: "easy",
+				config: coding("python", "hello", "olleh", [
+					{ input: "hello", output: "olleh", hidden: false },
+					{ input: "racecar", output: "racecar", hidden: true },
+					{ input: "SRM AP", output: "PA MRS", hidden: true },
+				]),
+			},
+			{
+				type: "coding",
+				text: "Read an integer N and print the sum of all even numbers from 1 to N inclusive.\n\nInput: one integer 1 ≤ N ≤ 10^6\nOutput: the sum",
+				correctAnswer: "n = int(input()); k = n // 2; print(k * (k + 1))",
+				points: 12,
+				difficulty: "medium",
+				config: coding("python", "10", "30", [
+					{ input: "10", output: "30", hidden: false },
+					{ input: "1", output: "0", hidden: true },
+					{ input: "7", output: "12", hidden: true },
+					{ input: "1000000", output: "250000500000", hidden: true },
+				]),
+			},
+		],
+	},
+	{
+		id: "demo-proctored-os-networks",
+		title: "Proctored OS & Networks Test",
+		description: "AI-proctored test on operating systems and computer networks: scheduling, memory, TCP/IP.",
+		duration: 20,
+		questions: [
+			{
+				type: "multiple-choice",
+				text: "Which CPU scheduling algorithm can cause starvation of long jobs?",
+				options: ["Round robin", "First come, first served", "Shortest job first", "FIFO queue"],
+				correctAnswer: "Shortest job first",
+				points: 2,
+				difficulty: "medium",
+			},
+			{
+				type: "multiple-choice",
+				text: "At which OSI layer does TCP operate?",
+				options: ["Network", "Transport", "Session", "Data link"],
+				correctAnswer: "Transport",
+				points: 2,
+				difficulty: "easy",
+			},
+			{
+				type: "descriptive",
+				text: "Explain what a page fault is and what the operating system does when one occurs.",
+				correctAnswer:
+					"A page fault happens when a process accesses a page that is not in physical memory. The OS traps, finds the page on disk, loads it into a free (or evicted) frame, updates the page table and restarts the instruction.",
+				points: 5,
+				difficulty: "medium",
+			},
+		],
+	},
+];
+
+async function ensureDemoExam(exam: DemoExam, facultyId: string, facultyName: string) {
 	const now = new Date();
 	const window = {
 		facultyId,
@@ -107,14 +463,15 @@ async function ensureDemoExam(facultyId: string, facultyName: string) {
 		availabilityEnd: new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000),
 	};
 	await prisma.assessment.upsert({
-		where: { id: DEMO_EXAM_ID },
-		update: window,
+		where: { id: exam.id },
+		// Title/description are refreshed too, so renamed exams (e.g. the dropped
+		// "Demo:" prefix) update on existing databases.
+		update: { ...window, title: exam.title, description: exam.description },
 		create: {
-			id: DEMO_EXAM_ID,
-			title: "Demo: Live AI-Proctored Assessment",
-			description:
-				"Try the full exam flow: identity check, live webcam AI proctoring (face, gaze, tab-switch, behaviour), MCQ, written and coding questions, then AI evaluation.",
-			duration: 30,
+			id: exam.id,
+			title: exam.title,
+			description: exam.description,
+			duration: exam.duration,
 			attemptLimit: 1000,
 			institutionName: INSTITUTION,
 			webcamMonitoring: true,
@@ -129,56 +486,24 @@ async function ensureDemoExam(facultyId: string, facultyName: string) {
 			...window,
 		},
 	});
-	if ((await prisma.question.count({ where: { assessmentId: DEMO_EXAM_ID } })) > 0) return;
+	if ((await prisma.question.count({ where: { assessmentId: exam.id } })) > 0) return;
 	await prisma.question.createMany({
-		data: [
-			{
-				assessmentId: DEMO_EXAM_ID,
-				order: 0,
-				type: "multiple-choice",
-				text: "Which data structure gives O(1) average-time lookup by key?",
-				options: JSON.stringify(["Linked list", "Hash table", "Binary heap", "Stack"]),
-				correctAnswer: "Hash table",
-				points: 2,
-				difficulty: "easy",
-			},
-			{
-				assessmentId: DEMO_EXAM_ID,
-				order: 1,
-				type: "descriptive",
-				text: "Explain the difference between a process and a thread, with one example of when you would prefer each.",
-				correctAnswer:
-					"A process has its own address space; threads share their process's memory. Use processes for isolation (e.g. browser tabs), threads for lightweight concurrency sharing data (e.g. a web server handling requests).",
-				points: 5,
-				difficulty: "medium",
-			},
-			{
-				assessmentId: DEMO_EXAM_ID,
-				order: 2,
-				type: "coding",
-				text: "Write a program that reads an integer N and prints N! (factorial).\n\nInput: one integer 0 ≤ N ≤ 20\nOutput: N!",
-				correctAnswer: "Read n, multiply 1..n into a 64-bit integer, print it.",
-				points: 10,
-				difficulty: "easy",
-				config: JSON.stringify({
-					language: "python",
-					sampleInput: "5",
-					sampleOutput: "120",
-					testCases: [
-						{ input: "5", output: "120", hidden: false },
-						{ input: "0", output: "1", hidden: true },
-						{ input: "10", output: "3628800", hidden: true },
-						{ input: "20", output: "2432902008176640000", hidden: true },
-					],
-					timeLimitMs: 2000,
-					memoryLimitMb: 256,
-				}),
-			},
-		],
+		data: exam.questions.map((q, order) => ({
+			assessmentId: exam.id,
+			order,
+			type: q.type,
+			text: q.text,
+			options: q.options ? JSON.stringify(q.options) : undefined,
+			correctAnswer: q.correctAnswer,
+			points: q.points,
+			difficulty: q.difficulty,
+			config: q.config ? JSON.stringify(q.config) : undefined,
+			explanation: q.explanation,
+		})),
 	});
 }
 
-/** Creates/refreshes the demo accounts and the demo exam. Safe to run on every start. */
+/** Creates/refreshes the demo accounts and the demo exams. Safe to run on every start. */
 export async function ensureDemoAccounts(): Promise<void> {
 	if (!demoEnabled()) return;
 	const hash = await hashPassword(DEMO_PASSWORD);
@@ -186,8 +511,8 @@ export async function ensureDemoAccounts(): Promise<void> {
 		(Object.keys(DEMO_ACCOUNTS) as DemoPortal[]).map((p) => upsertDemoUser(DEMO_ACCOUNTS[p], hash)),
 	);
 	const faculty = users[1]!;
-	await ensureDemoExam(faculty.id, faculty.name);
-	console.log("[Demo] Demo accounts ready (student / faculty / support).");
+	for (const exam of DEMO_EXAMS) await ensureDemoExam(exam, faculty.id, faculty.name);
+	console.log(`[Demo] Demo accounts ready (student / faculty / support), ${DEMO_EXAMS.length} proctored exams.`);
 }
 
 let demoIdCache: { at: number; ids: string[] } | null = null;

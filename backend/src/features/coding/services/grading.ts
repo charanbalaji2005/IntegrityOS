@@ -61,6 +61,11 @@ export interface AiAnalysis {
 	criteria: AiCriterionScore[];
 	/** Model's judgement of whether the algorithm is correct, independent of tests. */
 	logicCorrect: boolean | null;
+	/**
+	 * Model's final verdict on the whole program (test results are its evidence).
+	 * This alone decides the marks: see applyAiVerdict.
+	 */
+	correct?: boolean | null;
 	suspectedHardcoding: boolean;
 	/** Non-empty when the question/rubric is unclear enough to need a human. */
 	ambiguity: string | null;
@@ -238,4 +243,89 @@ export function grade(input: GradeInput): GradeOutput {
 	const flagReasons = flags.filter((f) => (seen.has(f.code) ? false : (seen.add(f.code), true)));
 
 	return { testMarks, aiMarks, suggestedMarks, breakdown, confidence, flagReasons };
+}
+
+function dedupeFlags(flags: FlagReason[]): FlagReason[] {
+	const seen = new Set<string>();
+	return flags.filter((f) => (seen.has(f.code) ? false : (seen.add(f.code), true)));
+}
+
+/**
+ * AI-only marking. The AI's correct/incorrect verdict decides the marks:
+ * correct = full marks, anything else = 0. There is no partial credit and no
+ * tests-only fallback; without a verdict no marks are given and the answer is
+ * flagged for faculty. Test results stay as evidence for the AI and for the
+ * review flags (a verdict that contradicts the tests is flagged, not changed).
+ */
+export function applyAiVerdict(result: GradeOutput, input: GradeInput): GradeOutput {
+	const max = round2(Math.max(0, input.maxMarks));
+	const verdict = input.ai?.correct;
+	const flags = [...result.flagReasons];
+
+	if (typeof verdict !== "boolean") {
+		flags.unshift({
+			code: "ai_unavailable",
+			detail:
+				"Vigil AI gave no correct/incorrect verdict, so no marks were awarded. Re-evaluate later or grade manually.",
+		});
+		return {
+			testMarks: null,
+			aiMarks: null,
+			suggestedMarks: null,
+			breakdown: [],
+			confidence: Math.min(result.confidence, 0.3),
+			flagReasons: dedupeFlags(flags),
+		};
+	}
+
+	const compiled = input.compileStatus === "ok";
+	const allPassed = compiled && input.testsTotal > 0 && input.testsPassed === input.testsTotal;
+	let confidence = result.confidence;
+	if (verdict && input.testsTotal > 0 && !allPassed) {
+		flags.push({
+			code: "contradictory_evidence",
+			detail: compiled
+				? `AI judged the program correct, but only ${input.testsPassed}/${input.testsTotal} test cases passed.`
+				: "AI judged the program correct, but it did not compile.",
+		});
+		confidence -= 0.4;
+	}
+	if (!verdict && allPassed && input.testsTotal >= 2) {
+		flags.push({
+			code: "contradictory_evidence",
+			detail: "All test cases passed, but the AI judged the program incorrect.",
+		});
+		confidence -= 0.4;
+	}
+	confidence = round2(clamp(confidence, 0, 1));
+	if (confidence < input.threshold && flags.length === 0) {
+		flags.push({
+			code: "low_confidence",
+			detail: `Evaluation confidence ${Math.round(confidence * 100)}% is below the ${Math.round(input.threshold * 100)}% threshold.`,
+		});
+	}
+
+	const awarded = verdict ? max : 0;
+	const testNote =
+		input.testsTotal > 0
+			? compiled
+				? ` ${input.testsPassed} of ${input.testsTotal} test cases passed.`
+				: " The program did not compile."
+			: "";
+	return {
+		testMarks: null,
+		aiMarks: awarded,
+		suggestedMarks: awarded,
+		breakdown: [
+			{
+				criterion: "AI verdict",
+				awarded,
+				max,
+				source: "ai",
+				reason: `Vigil AI judged the program ${verdict ? "correct" : "incorrect"}.${testNote}`,
+			},
+		],
+		confidence,
+		flagReasons: dedupeFlags(flags),
+	};
 }

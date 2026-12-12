@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { env } from "@/config/env";
 import { HTTP_STATUS } from "@/constants/http-status";
 import { prisma } from "@/database";
 import { AppError } from "@/utils/app-error";
@@ -6,20 +7,23 @@ import { attemptSectionWhere } from "@/utils/faculty-sections";
 import { parseRegistrationNumber } from "@/utils/registration-number";
 import { sendSuccess } from "@/utils/response";
 import { emitToUser, getIO } from "../../../providers/socket";
+import { analyzeOnSubmit } from "../../adaption/adaption-service";
 import { finalizeCodingForAttempt } from "../../coding/services/workspace-service";
 import { isDemoEmail } from "../../demo/demo-accounts";
-import { analyzeOnSubmit } from "../../adaption/adaption-service";
+import { logViolationSchema, parseOccurredAt } from "../schemas/log-violation-schema";
+import { reviewDecisionSchema } from "../schemas/review-decision-schema";
+import { toCandidateAttemptView } from "../services/candidate-view";
+import { judgeAnswer, withJudgement } from "../services/answer-judge";
 import {
 	applyBuilderPayload,
 	assessmentScalarData,
 	collectPublishIssues,
-	gradeObjective,
 	loadBuilderAssessment,
+	OBJECTIVE_TYPES,
 	parseBuilderPayload,
 	questionsForAttempt,
 	sanitizeQuestionForStudent,
 } from "../services/assessment-builder-service";
-import { orchestrateEvaluation } from "../services/evaluation-engine";
 import { facultyToNotify, getAssessmentResults } from "../services/results-service";
 import { getEmbedding } from "../services/vector-service";
 
@@ -516,15 +520,60 @@ export async function updateProgress(req: Request, res: Response): Promise<void>
 
 /**
  * POST /api/assessments/attempts/:attemptId/violation
- * Body: { type, severity, description }
+ * Body: { type, severity?, description?, occurredAt?, evidence?, browser?, os?, network?, latency?, device? }
+ *
+ * Every browser-agent warning lands here. Clients queue warnings in a durable
+ * outbox and retry until stored, so a warning may arrive late or twice:
+ *  - `occurredAt` keeps the real event time (clamped to the attempt window);
+ *  - a repeat of the same (type, occurredAt) is acknowledged without a second
+ *    alert or a second integrity deduction;
+ *  - late deliveries are accepted for the same grace period as late recording
+ *    segments after submission.
  */
 export async function logViolation(req: Request, res: Response): Promise<void> {
 	const attemptId = getParamString(req.params.attemptId);
-	const { type, severity, description, evidence, browser, os, network, latency, device } = req.body;
+	const parsed = logViolationSchema.safeParse(req.body ?? {});
+	if (!parsed.success) {
+		throw new AppError(
+			parsed.error.issues[0]?.message || "Invalid violation payload.",
+			HTTP_STATUS.BAD_REQUEST,
+		);
+	}
+	const { type, severity, description, evidence, browser, os, network, latency, device } =
+		parsed.data;
 
 	const attempt = await prisma.assessmentAttempt.findUnique({ where: { id: attemptId } });
 	if (!attempt) {
 		throw new AppError("Attempt not found", HTTP_STATUS.NOT_FOUND);
+	}
+
+	if (attempt.submittedAt) {
+		const graceMs = env.RECORDING_UPLOAD_GRACE_MINUTES * 60 * 1000;
+		if (Date.now() - attempt.submittedAt.getTime() > graceMs) {
+			throw new AppError("The warning log for this attempt has closed.", HTTP_STATUS.CONFLICT);
+		}
+	}
+
+	// Real event time, clamped to [attempt start, now] (or submit time).
+	const requested = parseOccurredAt(parsed.data.occurredAt);
+	const upper = attempt.submittedAt ?? new Date();
+	const occurredAt = requested
+		? new Date(
+				Math.min(
+					Math.max(requested.getTime(), attempt.startedAt.getTime()),
+					Math.max(upper.getTime(), attempt.startedAt.getTime()),
+				),
+			)
+		: new Date();
+
+	if (requested) {
+		const existing = await prisma.violationAlert.findFirst({
+			where: { attemptId, type, timestamp: occurredAt },
+		});
+		if (existing) {
+			sendSuccess(res, existing, "Violation already logged", HTTP_STATUS.OK);
+			return;
+		}
 	}
 
 	// Calculate specific risk score / penalty score
@@ -546,15 +595,16 @@ export async function logViolation(req: Request, res: Response): Promise<void> {
 		data: {
 			attemptId,
 			type,
+			timestamp: occurredAt,
 			severity: severity || (points >= 25 ? "high" : points >= 10 ? "medium" : "low"),
 			description: description || `Violation type: ${type}`,
 			riskScore: points,
-			evidence: evidence || null,
-			browser: browser || null,
-			os: os || null,
-			network: network || null,
-			latency: latency !== undefined ? Number(latency) : null,
-			device: device || null,
+			evidence: evidence ?? null,
+			browser: browser ?? null,
+			os: os ?? null,
+			network: network ?? null,
+			latency: latency ?? null,
+			device: device ?? null,
 		},
 	});
 
@@ -605,47 +655,28 @@ export async function submitAttempt(req: Request, res: Response): Promise<void> 
 		throw new AppError("Attempt has already been submitted", HTTP_STATUS.BAD_REQUEST);
 	}
 
-	let totalScore = 0;
-	let maxScore = 0;
-
-	// Process each answer
+	// Process each answer. No marks are given here: every answer is marked by
+	// the AI judge in the background evaluation job (see answer-judge.ts), so the
+	// attempt score stays null ("Pending Evaluation") until that job finishes.
 	if (answers && Array.isArray(answers) && attempt.assessment?.questions) {
 		for (const ans of answers) {
 			const question = attempt.assessment.questions.find((q: any) => q.id === ans.questionId);
 			if (!question) continue;
 
-			maxScore += question.points;
-			let aiGrade: number | null = null;
-			let aiConfidence: number | null = null;
-			let isFlagged = false;
-			const aiEvaluationStr: string | null = null;
-			let embeddingStr: string | null = null;
-
-			const objectiveGrade = gradeObjective(question, ans.response, attempt.assessment);
-			if (objectiveGrade !== null) {
-				// MCQ, multiple-select, true/false and fill-in-the-blank are graded instantly
-				// (negative marking applies to answered-but-wrong responses).
-				aiGrade = objectiveGrade;
-				aiConfidence = 1.0;
-				totalScore += aiGrade;
-				// Compute objective-answer embedding immediately
-				embeddingStr = JSON.stringify(await getEmbedding(ans.response || ""));
-			} else {
-				// Short answer, descriptive, coding, or file-upload: defer AI evaluations to background queue
-				aiGrade = null;
-				aiConfidence = null;
-				isFlagged = false;
-			}
+			// Objective answers have no integrity agents, so embed them now (used for similarity).
+			const embeddingStr = OBJECTIVE_TYPES.has(question.type)
+				? JSON.stringify(await getEmbedding(ans.response || ""))
+				: null;
 
 			await prisma.answer.create({
 				data: {
 					attemptId,
 					questionId: question.id,
 					response: ans.response || "",
-					aiGrade: aiGrade ?? null,
-					aiConfidence: aiConfidence ?? null,
-					isFlagged,
-					aiEvaluation: aiEvaluationStr,
+					aiGrade: null,
+					aiConfidence: null,
+					isFlagged: false,
+					aiEvaluation: null,
 					embedding: embeddingStr,
 					originalResponse: ans.response || "",
 				},
@@ -653,15 +684,11 @@ export async function submitAttempt(req: Request, res: Response): Promise<void> 
 		}
 	}
 
-	// Update attempt details
-	// Negative marking can never take an attempt below zero.
-	const finalScore = maxScore > 0 ? Math.max(0, totalScore) : null;
-
 	await prisma.assessmentAttempt.update({
 		where: { id: attemptId },
 		data: {
 			status: "submitted",
-			score: finalScore,
+			score: null,
 			submittedAt: new Date(),
 			progress: 100,
 		},
@@ -973,7 +1000,7 @@ export function calculateRadarMetrics(attempt: any) {
  */
 export async function getAttemptDetails(req: Request, res: Response): Promise<void> {
 	const attemptId = getParamString(req.params.attemptId);
-	getAuthUser(req);
+	const user = getAuthUser(req);
 
 	const attempt = await prisma.assessmentAttempt.findUnique({
 		where: { id: attemptId },
@@ -987,6 +1014,19 @@ export async function getAttemptDetails(req: Request, res: Response): Promise<vo
 
 	if (!attempt) {
 		throw new AppError("Attempt not found", HTTP_STATUS.NOT_FOUND);
+	}
+
+	// The candidate sees marks and the AI's per-answer explanations, never the
+	// proctoring evidence (warnings, timeline, recording, telemetry).
+	const isStaff = user.role === "faculty" || user.role === "admin";
+	if (!isStaff && attempt.studentId === user.id) {
+		sendSuccess(
+			res,
+			toCandidateAttemptView(attempt),
+			"Attempt details retrieved successfully",
+			HTTP_STATUS.OK,
+		);
+		return;
 	}
 
 	const attemptDetails = {
@@ -1107,71 +1147,45 @@ export async function reEvaluateAttempt(req: Request, res: Response): Promise<vo
 		throw new AppError("Attempt not found", HTTP_STATUS.NOT_FOUND);
 	}
 
-	const violations = await prisma.violationAlert.findMany({
-		where: { attemptId },
-	});
-
 	let totalScore = 0;
 	let hasLowConfidence = false;
 
 	for (const ans of attempt.answers) {
 		const question = ans.question;
 
-		if (question.type === "multiple-choice") {
-			const isCorrect =
-				question.correctAnswer?.trim().toLowerCase() === ans.response?.trim().toLowerCase();
-			const aiGrade = isCorrect ? question.points : 0;
-			totalScore += aiGrade;
-
-			await prisma.answer.update({
-				where: { id: ans.id },
-				data: {
-					aiGrade,
-					aiConfidence: 1.0,
-					manualGrade: null,
-					overrideStatus: "none",
-				},
-			});
-		} else if (question.type === "descriptive" || question.type === "coding") {
-			const evalResult = await orchestrateEvaluation(
-				question.text,
-				question.correctAnswer || "",
-				ans.response || "",
-				question.points,
-				violations,
-				attempt.integrityScore,
-			);
-
-			const aiGrade = evalResult.scores.consolidated;
-			const aiConfidence = evalResult.scores.reliability;
-			const isFlagged = evalResult.scores.reliability < 0.75;
-
-			if (isFlagged) {
-				hasLowConfidence = true;
-			}
-			totalScore += aiGrade;
-
-			await prisma.answer.update({
-				where: { id: ans.id },
-				data: {
-					aiGrade,
-					aiConfidence,
-					isFlagged,
-					aiEvaluation: JSON.stringify(evalResult),
-					embedding: JSON.stringify(await getEmbedding(ans.response || "")),
-					manualGrade: null,
-					overrideStatus: "none",
-				},
-			});
+		// Coding answers are marked by the coding engine (sandboxed tests + AI
+		// rubric) and re-run from the coding review screen; keep their marks.
+		if (question.type === "coding") {
+			totalScore += ans.manualGrade ?? ans.aiGrade ?? 0;
+			continue;
 		}
+
+		// Every other answer is re-marked by the AI judge: correct = full marks,
+		// otherwise 0 (or the negative mark); no verdict = no marks + faculty review.
+		const judgement = await judgeAnswer(question, ans.response, attempt.assessment);
+		if (judgement.needsReview) hasLowConfidence = true;
+		totalScore += judgement.awarded ?? 0;
+
+		await prisma.answer.update({
+			where: { id: ans.id },
+			data: {
+				aiGrade: judgement.awarded,
+				aiConfidence: judgement.confidence,
+				isFlagged: judgement.needsReview,
+				aiEvaluation: withJudgement(ans.aiEvaluation, judgement),
+				manualGrade: null,
+				overrideStatus: "none",
+			},
+		});
 	}
 
-	const attemptStatus = hasLowConfidence ? "Faculty Review Required" : "submitted";
+	const attemptStatus = hasLowConfidence ? "Faculty Review Required" : "graded";
 	const updatedAttempt = await prisma.assessmentAttempt.update({
 		where: { id: attemptId },
 		data: {
 			status: attemptStatus,
-			score: totalScore,
+			// Negative marking can never take an attempt below zero.
+			score: Math.max(0, Math.round(totalScore * 100) / 100),
 		},
 		include: {
 			answers: { include: { question: true } },
@@ -1486,6 +1500,87 @@ export async function resetAttempt(req: Request, res: Response): Promise<void> {
 	]);
 
 	sendSuccess(res, { attemptId, status: "reset" }, "Attempt reset", HTTP_STATUS.OK);
+}
+
+/**
+ * POST /api/assessments/attempts/:attemptId/review-decision
+ * Body: { decision: "allow_retake" | "deny_retake", note? }
+ *
+ * The supervising faculty's verdict after reviewing the recorded violations:
+ *  - allow_retake: the attempt is retired (status "reset") so the student can
+ *    write the exam again; reset attempts do not count towards the limit.
+ *  - deny_retake: the attempt stands and the student may not write it again.
+ * Either way the decision is written to the attempt's timeline and the
+ * student is notified.
+ */
+export async function reviewDecision(req: Request, res: Response): Promise<void> {
+	const attemptId = getParamString(req.params.attemptId);
+	const user = getAuthUser(req);
+	const parsed = reviewDecisionSchema.safeParse(req.body ?? {});
+	if (!parsed.success) {
+		throw new AppError(
+			parsed.error.issues[0]?.message || "Invalid review decision.",
+			HTTP_STATUS.BAD_REQUEST,
+		);
+	}
+	const { decision, note } = parsed.data;
+
+	const attempt = await prisma.assessmentAttempt.findUnique({
+		where: { id: attemptId },
+		include: { assessment: { select: { title: true } } },
+	});
+	if (!attempt) {
+		throw new AppError("Attempt not found", HTTP_STATUS.NOT_FOUND);
+	}
+	if (attempt.status === "started") {
+		throw new AppError(
+			"The student is still writing this exam. Review it after submission.",
+			HTTP_STATUS.CONFLICT,
+		);
+	}
+	if (attempt.status === "reset") {
+		throw new AppError("This attempt was already reset for a re-attempt.", HTTP_STATUS.CONFLICT);
+	}
+
+	const allow = decision === "allow_retake";
+	const reviewer = user.name || "Faculty";
+	const details = JSON.stringify({ by: reviewer, byId: user.id, note: note ?? null });
+	const title = attempt.assessment.title;
+
+	await prisma.$transaction([
+		...(allow
+			? [prisma.assessmentAttempt.update({ where: { id: attemptId }, data: { status: "reset" } })]
+			: []),
+		prisma.proctoringTimelineEvent.create({
+			data: {
+				attemptId,
+				event: allow ? "FACULTY REVIEW: RE-ATTEMPT ALLOWED" : "FACULTY REVIEW: RE-ATTEMPT DENIED",
+				details,
+			},
+		}),
+		prisma.notification.create({
+			data: {
+				userId: attempt.studentId,
+				title: allow ? "Re-attempt allowed" : "Exam review completed",
+				description: allow
+					? `Your instructor reviewed "${title}" and allowed you to write it again.${note ? ` Note: ${note}` : ""}`
+					: `Your instructor reviewed "${title}". A re-attempt is not permitted.${note ? ` Note: ${note}` : ""}`,
+				type: "assessment",
+				priority: allow ? "medium" : "low",
+				senderName: user.name || null,
+				senderRole: "faculty",
+			},
+		}),
+	]);
+
+	emitToUser(attempt.studentId, "attempt-review-decision", { attemptId, decision });
+
+	sendSuccess(
+		res,
+		{ attemptId, decision, status: allow ? "reset" : attempt.status },
+		allow ? "Re-attempt allowed" : "Re-attempt denied",
+		HTTP_STATUS.OK,
+	);
 }
 
 /**

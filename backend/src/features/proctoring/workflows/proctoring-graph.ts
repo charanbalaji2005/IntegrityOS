@@ -161,6 +161,12 @@ interface PersistedSessionState {
 /** Re-verify identity every N frames (~every 10s at the 2.5s client cadence). */
 const IDENTITY_CHECK_EVERY_N_FRAMES = 4;
 
+/**
+ * Object detection misses a hand-held phone in some frames. One missed frame
+ * (client cadence 2.5 s) must not reset the confirmation window.
+ */
+const OBJECT_MISS_TOLERANCE_MS = 3000;
+
 function createStateMachines(): AdvancedProctorSession["stateMachines"] {
 	// Detection windows come from the versioned admin config. They are captured
 	// at session creation, so active exams keep the configuration they started with.
@@ -179,10 +185,22 @@ function createStateMachines(): AdvancedProctorSession["stateMachines"] {
 		liveness: new ProctorEventStateMachine("LIVENESS_FAILURE", ms("LIVENESS_FAILURE")),
 		identity: new ProctorEventStateMachine("IDENTITY_MISMATCH", ms("IDENTITY_MISMATCH")),
 		objects: {
-			"Mobile Phone": new ProctorEventStateMachine("PROHIBITED_OBJECT:Mobile Phone", obj),
-			"Secondary Screen": new ProctorEventStateMachine("PROHIBITED_OBJECT:Secondary Screen", obj),
-			Book: new ProctorEventStateMachine("PROHIBITED_OBJECT:Book", obj),
-			"Audio Earphones": new ProctorEventStateMachine("PROHIBITED_OBJECT:Audio Earphones", obj),
+			"Mobile Phone": new ProctorEventStateMachine(
+				"PROHIBITED_OBJECT:Mobile Phone",
+				obj,
+				OBJECT_MISS_TOLERANCE_MS,
+			),
+			"Secondary Screen": new ProctorEventStateMachine(
+				"PROHIBITED_OBJECT:Secondary Screen",
+				obj,
+				OBJECT_MISS_TOLERANCE_MS,
+			),
+			Book: new ProctorEventStateMachine("PROHIBITED_OBJECT:Book", obj, OBJECT_MISS_TOLERANCE_MS),
+			"Audio Earphones": new ProctorEventStateMachine(
+				"PROHIBITED_OBJECT:Audio Earphones",
+				obj,
+				OBJECT_MISS_TOLERANCE_MS,
+			),
 		},
 	};
 }
@@ -782,9 +800,22 @@ async function persistenceAndNotificationNode(state: GraphState) {
 		lastFrameAt: state.frame ? now.toISOString() : session.health.lastFrameAt,
 	};
 
-	if (newEvents.length > 0) {
-		await prisma.$transaction(
-			newEvents.flatMap((evt) => [
+	// The warning / pause the AI proctor shows the student is part of the
+	// record too, so the post-exam report lists every warning that was issued.
+	const issuedNotice =
+		action === "warning" || action === "pause"
+			? prisma.proctoringTimelineEvent.create({
+					data: {
+						attemptId,
+						event: action === "pause" ? "AI PROCTOR PAUSED EXAM" : "AI PROCTOR WARNING",
+						details: statusMessage || "The AI proctor issued a warning.",
+					},
+				})
+			: null;
+
+	if (newEvents.length > 0 || issuedNotice) {
+		await prisma.$transaction([
+			...newEvents.flatMap((evt) => [
 				prisma.violationAlert.create({
 					data: {
 						attemptId,
@@ -802,7 +833,8 @@ async function persistenceAndNotificationNode(state: GraphState) {
 					},
 				}),
 			]),
-		);
+			...(issuedNotice ? [issuedNotice] : []),
+		]);
 	}
 
 	const updatedAttempt = await prisma.assessmentAttempt.update({

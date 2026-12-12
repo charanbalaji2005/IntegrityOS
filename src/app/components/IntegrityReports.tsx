@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { createAuthedSocket } from "../utils/socket-client";
-import { IntegrityRadarProfile } from "./IntegrityRadarProfile";
+import { AnswerEvaluationList } from "./student/AnswerEvaluationList";
 import { openCertificate } from "../utils/certificate";
 
 interface IntegrityReportsProps {
@@ -83,50 +83,10 @@ export function IntegrityReports({ user, dbAssessments }: IntegrityReportsProps)
     };
   }, [user?.id, selectedAttemptId]);
 
-  const getSeverityColor = (severity: string) => {
-    switch (severity?.toLowerCase()) {
-      case "high":
-        return "bg-rose-50 border-rose-200 text-rose-700";
-      case "medium":
-        return "bg-amber-50 border-amber-200 text-amber-700";
-      default:
-        return "bg-yellow-50 border-yellow-200 text-yellow-700";
-    }
-  };
-
-  const getViolationBadgeLabel = (type: string) => {
-    switch (type) {
-      case "tab-switch":
-        return "Tab Switch";
-      case "gaze-away":
-        return "Gaze Away";
-      case "multiple-faces":
-        return "Multiple Faces";
-      case "no-face":
-        return "Face Not Detected";
-      case "talking":
-        return "Talking Detected";
-      default:
-        return type;
-    }
-  };
-
   const getIntegrityColor = (score: number) => {
     if (score >= 90) return "text-emerald-600 stroke-emerald-500 bg-emerald-50/50 border-emerald-100";
     if (score >= 75) return "text-amber-600 stroke-amber-500 bg-amber-50/50 border-amber-100";
     return "text-rose-600 stroke-rose-500 bg-rose-50/50 border-rose-100";
-  };
-
-  const formatDate = (dateString: string) => {
-    if (!dateString) return "N/A";
-    const date = new Date(dateString);
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
   };
 
   return (
@@ -134,7 +94,7 @@ export function IntegrityReports({ user, dbAssessments }: IntegrityReportsProps)
       <div className="flex flex-col gap-1">
         <h2 className="text-2xl font-bold tracking-tight text-[#1a1917]">Integrity Reports</h2>
         <p className="text-xs text-[#8a8a8a]">
-          Review behavioral compliance, webcam checks, and grading status of completed assessments.
+          Your score, integrity index and the AI evaluation of every answer for completed assessments.
         </p>
       </div>
 
@@ -257,7 +217,7 @@ export function IntegrityReports({ user, dbAssessments }: IntegrityReportsProps)
             </div>
 
             {/* Overview KPI Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Card 1: Score & Grade details */}
               <div className="bg-white border border-[#dedede] rounded-2xl p-5 shadow-[0_4px_20px_rgba(128,128,128,0.04)] flex flex-col justify-between">
                 <div>
@@ -323,161 +283,21 @@ export function IntegrityReports({ user, dbAssessments }: IntegrityReportsProps)
                     {attemptDetails.integrityScore >= 90
                       ? "Excellent compliance. High environmental integrity detected."
                       : attemptDetails.integrityScore >= 75
-                      ? "Moderate compliance. Minor distraction logs found."
-                      : "Low compliance. Critical environmental anomalies flagged."}
+                      ? "Moderate compliance."
+                      : "Low compliance. Your faculty will review this attempt."}
                   </p>
-                </div>
-              </div>
-
-              {/* Card 3: Timeline Summary */}
-              <div className="bg-white border border-[#dedede] rounded-2xl p-5 shadow-[0_4px_20px_rgba(128,128,128,0.04)] flex flex-col justify-between">
-                <div>
-                  <span className="text-[10px] font-bold text-[#8a8a8a] uppercase tracking-wider block">Submission Timeline</span>
-                  <div className="mt-3 space-y-2">
-                    <div className="flex items-center gap-2 text-xs text-[#676767]">
-                      <Calendar className="size-4 text-[#8a8a8a]" />
-                      <span>Started: <strong>{formatDate(attemptDetails.startedAt)}</strong></span>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-[#676767]">
-                      <CheckCircle className="size-4 text-[#8a8a8a]" />
-                      <span>Submitted: <strong>{formatDate(attemptDetails.submittedAt)}</strong></span>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 text-[11px] text-[#8a8a8a] font-medium italic">
-                  * All logs are cryptographic hashes synced to the local node.
                 </div>
               </div>
             </div>
 
-            {/* Integrity Radar Profile Area */}
-            <IntegrityRadarProfile attemptDetails={attemptDetails} />
-
-            {/* Split layout: Integrity Violations Timeline (Left) & Q&As Review (Right) */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Column 1: Proctored Violations Log */}
-              <div className="lg:col-span-1 space-y-4">
-                <div className="bg-white border border-[#dedede] rounded-2xl p-5 shadow-[0_4px_20px_rgba(128,128,128,0.04)] h-full flex flex-col">
-                  <div>
-                    <h3 className="text-base font-bold text-[#1a1917]">Proctoring Logs</h3>
-                    <p className="text-xs text-[#8a8a8a] mt-0.5">Real-time alerts generated by the webcam & browser environment</p>
-                  </div>
-
-                  <div className="mt-5 flex-1 space-y-4 overflow-y-auto max-h-[420px] pr-1">
-                    {!attemptDetails.violations || attemptDetails.violations.length === 0 ? (
-                      <div className="h-full flex flex-col items-center justify-center text-center py-8 px-4 border border-dashed border-[#dedede] rounded-xl bg-[#f6f6f6]/20 gap-2">
-                        <CheckCircle className="size-10 text-emerald-500" />
-                        <h4 className="text-xs font-bold text-emerald-700">Perfect Proctor Log</h4>
-                        <p className="text-[10.5px] text-[#8a8a8a] leading-relaxed max-w-[180px]">No environment anomalies, tab switches, or gaze alerts were flagged.</p>
-                      </div>
-                    ) : (
-                      attemptDetails.violations.map((alert: any, idx: number) => {
-                        const badgClass = getSeverityColor(alert.severity);
-                        return (
-                          <div key={alert.id} className="relative pl-6 pb-2 last:pb-0">
-                            {/* vertical timeline connector line */}
-                            {idx < attemptDetails.violations.length - 1 && (
-                              <div className="absolute left-2.5 top-6 bottom-0 w-0.5 bg-[#dedede]/40" />
-                            )}
-                            
-                            {/* dot indicator */}
-                            <span className={`absolute left-1.5 top-1.5 size-2.5 rounded-full border-2 ${
-                              alert.severity === "high" ? "bg-rose-500 border-rose-300" : alert.severity === "medium" ? "bg-amber-500 border-amber-300" : "bg-yellow-500 border-yellow-300"
-                            }`} />
-
-                            <div className="p-3.5 bg-[#f6f6f6]/50 border border-[#dedede]/30 rounded-xl space-y-2">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${badgClass}`}>
-                                  {getViolationBadgeLabel(alert.type)}
-                                </span>
-                                <span className="text-[9px] font-bold text-[#8a8a8a] font-mono">
-                                  {new Date(alert.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                                </span>
-                              </div>
-                              <p className="text-[11.5px] text-[#676767] font-medium leading-relaxed">
-                                {alert.description}
-                              </p>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
+            {/* AI evaluation of every answer (proctoring evidence is faculty-only) */}
+            <div className="bg-white border border-[#dedede] rounded-2xl p-5 shadow-[0_4px_20px_rgba(128,128,128,0.04)]">
+              <div>
+                <h3 className="text-base font-bold text-[#1a1917]">Answers & AI Evaluation</h3>
+                <p className="text-xs text-[#8a8a8a] mt-0.5">Your answers, whether each one is correct, and the AI examiner's explanation of why.</p>
               </div>
-
-              {/* Column 2 & 3: Questions & Graded Review */}
-              <div className="lg:col-span-2 space-y-4">
-                <div className="bg-white border border-[#dedede] rounded-2xl p-5 shadow-[0_4px_20px_rgba(128,128,128,0.04)]">
-                  <div>
-                    <h3 className="text-base font-bold text-[#1a1917]">Answer Script & Evaluations</h3>
-                    <p className="text-xs text-[#8a8a8a] mt-0.5">Submitted student responses along with automated grading reviews</p>
-                  </div>
-
-                  <div className="mt-5 space-y-4">
-                    {!attemptDetails.answers || attemptDetails.answers.length === 0 ? (
-                      <div className="py-12 text-center text-xs text-[#8a8a8a] border border-dashed rounded-xl">
-                        No responses logged for this attempt.
-                      </div>
-                    ) : (
-                      attemptDetails.answers.map((ans: any, idx: number) => {
-                        const question = ans.question || {};
-                        const grade = ans.manualGrade !== null && ans.manualGrade !== undefined ? ans.manualGrade : ans.aiGrade;
-                        const hasGrade = grade !== null && grade !== undefined;
-
-                        return (
-                          <div key={ans.id} className="border border-[#dedede]/40 rounded-xl overflow-hidden bg-[#f6f6f6]/15">
-                            {/* Question Header */}
-                            <div className="p-4 bg-[#f6f6f6]/45 border-b border-[#dedede]/30 flex justify-between items-start gap-4">
-                              <div className="space-y-1">
-                                <span className="text-[10px] font-bold text-[#b2b2b2] uppercase tracking-wider">Question #{idx + 1}</span>
-                                <h4 className="text-xs font-bold text-[#1a1917] leading-relaxed">{question.text}</h4>
-                              </div>
-                              <span className="text-[11px] font-bold text-[#8a8a8a] shrink-0">
-                                Points: {question.points || 1}
-                              </span>
-                            </div>
-
-                            {/* Response content */}
-                            <div className="p-4 space-y-3.5">
-                              <div>
-                                <span className="text-[10px] font-bold text-[#8a8a8a] uppercase tracking-wider block mb-1.5">Submitted Response:</span>
-                                <div className="p-3 bg-white border border-[#dedede]/30 rounded-xl text-xs font-medium text-[#1a1917] leading-relaxed whitespace-pre-wrap">
-                                  {ans.response}
-                                </div>
-                              </div>
-
-                              {/* Evaluation Details */}
-                              {hasGrade ? (
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-2 border-t border-[#dedede]/25">
-                                  <div className="p-3 bg-zinc-950 text-white rounded-xl flex flex-col justify-center">
-                                    <span className="text-[9px] font-bold text-zinc-400 uppercase tracking-wider">Assigned Score</span>
-                                    <span className="text-base font-extrabold text-[#b2b2b2] mt-1">{grade} / {question.points}</span>
-                                    <span className="text-[9.5px] text-zinc-500 font-semibold mt-0.5">
-                                      {ans.manualGrade !== null ? "Manually Graded" : `AI Evaluated (Conf: ${Math.round((ans.aiConfidence || 1) * 100)}%)`}
-                                    </span>
-                                  </div>
-
-                                  <div className="md:col-span-2 p-3 bg-white border border-[#dedede]/30 rounded-xl flex flex-col justify-center">
-                                    <span className="text-[9px] font-bold text-[#8a8a8a] uppercase tracking-wider">Evaluation Comments</span>
-                                    <p className="text-[11.5px] font-medium text-[#676767] leading-relaxed mt-1">
-                                      {ans.feedback || "Standard evaluation completed. Compliance and correctness parameters are within normal expectations."}
-                                    </p>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="p-3.5 bg-yellow-50/50 border border-yellow-100 rounded-xl flex items-center gap-2 text-xs text-yellow-800 font-semibold">
-                                  <Clock className="size-4 text-yellow-600 animate-pulse" />
-                                  <span>Automated AI evaluation is in progress. Check back soon.</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
+              <div className="mt-5">
+                <AnswerEvaluationList view={attemptDetails} />
               </div>
             </div>
           </motion.div>

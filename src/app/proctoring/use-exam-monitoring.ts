@@ -35,6 +35,8 @@ export interface ExamMonitoringOptions {
     micDisconnect: boolean;
   };
   captureFrame: () => string | null;
+  /** True while Integrity Sentinel's voice is playing (audio ignores it). */
+  isSystemSpeaking?: () => boolean;
   /** Live feed for the faculty video wall (smaller, cheaper than AI frames). */
   captureLiveFrame?: (focused: boolean) => string | null;
   handlers: VisionAgentHandlers &
@@ -123,7 +125,7 @@ export function useExamMonitoring(opts: ExamMonitoringOptions) {
     active: examActive && streamActive && opts.microphoneAnalysis,
     attemptId,
     userId,
-    onPenalty: handlers.onPenalty,
+    isSystemSpeaking: opts.isSystemSpeaking,
   });
   const vision = useVisionAgent({
     active: examActive && streamActive,
@@ -225,10 +227,10 @@ export function useExamMonitoring(opts: ExamMonitoringOptions) {
             ? "degraded"
             : audio.noise !== "Quiet"
             ? "alert"
-            : audio.micState === "running"
+            : audio.micState === "running" || audio.micState === "calibrating"
             ? "running"
             : "idle",
-        detail: opts.microphoneAnalysis ? audio.noise : "Disabled",
+        detail: opts.microphoneAnalysis ? (audio.micState === "calibrating" ? "Calibrating" : audio.noise) : "Disabled",
       },
       {
         id: "channel",

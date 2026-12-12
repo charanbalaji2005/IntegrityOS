@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Film, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
+import { buildMarkers, MARKER_COLOR, type TimelineRow } from "./recording-markers";
 
 interface Segment {
   id: string;
@@ -40,6 +41,20 @@ export default function SessionRecordingPlayer({ attemptId, violations = [] }: {
   const [pendingSeekMs, setPendingSeekMs] = useState(0);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const blobCache = useRef(new Map<number, string>());
+  // Proctoring timeline (Sentinel warnings, talking segments, camera holds, AI notices) for markers.
+  const [timeline, setTimeline] = useState<TimelineRow[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/ai-proctoring/report/${attemptId}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => {
+        if (!cancelled && Array.isArray(b?.data?.timeline)) setTimeline(b.data.timeline);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [attemptId]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -129,12 +144,7 @@ export default function SessionRecordingPlayer({ attemptId, violations = [] }: {
     }
   };
 
-  const markers =
-    segments && sessionEnd > sessionStart
-      ? violations
-          .map((v) => ({ ...v, t: new Date(v.timestamp).getTime() }))
-          .filter((v) => v.t >= sessionStart && v.t <= sessionEnd)
-      : [];
+  const markers = segments && sessionEnd > sessionStart ? buildMarkers(violations, timeline, { start: sessionStart, end: sessionEnd }) : [];
 
   return (
     <div className="bg-white border border-[#dedede] rounded-2xl p-5 shadow-sm space-y-4">
@@ -198,12 +208,13 @@ export default function SessionRecordingPlayer({ attemptId, violations = [] }: {
             ))}
             {markers.map((m, i) => (
               <button
-                key={`${m.type}-${i}`}
+                key={`${m.label}-${i}`}
                 type="button"
-                title={`${m.type} at ${fmtClock(m.timestamp)}`}
+                title={`${m.label} at ${fmtClock(m.timestamp)}`}
+                aria-label={`Jump to ${m.label} at ${fmtClock(m.timestamp)}`}
                 onClick={() => seekToTime(m.t)}
                 style={{ left: `${((m.t - sessionStart) / (sessionEnd - sessionStart)) * 100}%` }}
-                className="absolute top-0 h-full w-1 -ml-0.5 bg-red-500 cursor-pointer"
+                className={`absolute top-0 h-full w-1 -ml-0.5 cursor-pointer ${MARKER_COLOR[m.tone].bar}`}
               />
             ))}
           </div>
@@ -215,10 +226,11 @@ export default function SessionRecordingPlayer({ attemptId, violations = [] }: {
                   key={`row-${i}`}
                   type="button"
                   onClick={() => seekToTime(m.t)}
-                  className="w-full flex justify-between text-[11px] px-2 py-1 rounded hover:bg-rose-50 cursor-pointer"
+                  title={m.detail}
+                  className={`w-full flex justify-between gap-2 text-[11px] px-2 py-1 rounded cursor-pointer ${MARKER_COLOR[m.tone].hover}`}
                 >
-                  <span className="text-red-700 font-semibold capitalize">{m.type.replace(/[-_]/g, " ").toLowerCase()}</span>
-                  <span className="text-[#8a8a8a] font-mono">{fmtClock(m.timestamp)}</span>
+                  <span className={`font-semibold truncate first-letter:uppercase ${MARKER_COLOR[m.tone].text}`}>{m.label}</span>
+                  <span className="text-[#8a8a8a] font-mono shrink-0">{fmtClock(m.timestamp)}</span>
                 </button>
               ))}
             </div>

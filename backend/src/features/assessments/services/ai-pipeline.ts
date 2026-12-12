@@ -1,4 +1,5 @@
 import { prisma } from "@/database";
+import { judgeAnswer, withJudgement } from "./answer-judge";
 import { rubricFor } from "./assessment-builder-service";
 import { calculateCosineSimilarity, getEmbedding } from "./vector-service";
 
@@ -459,12 +460,37 @@ export async function runCompleteAIEvaluation(attemptId: string): Promise<void> 
 	let descCount = 0;
 
 	const aggregatedEvidence: string[] = [];
+	let needsFacultyReview = false;
 
 	for (const ans of attempt.answers) {
 		const question = attempt.assessment.questions.find((q) => q.id === ans.questionId);
 		if (!question) continue;
 
-		// Only run agents on descriptive questions
+		// Marks for every non-coding answer come from the AI judge alone: correct
+		// earns full points, anything else 0 (or the negative mark). Coding
+		// answers keep their own engine (sandboxed tests + AI rubric review).
+		const judgement =
+			question.type === "coding"
+				? null
+				: await judgeAnswer(question, ans.response, attempt.assessment);
+		if (judgement?.needsReview) needsFacultyReview = true;
+		if (judgement?.verdict === "unavailable") {
+			aggregatedEvidence.push(`Q '${question.text.slice(0, 25)}...': ${judgement.reasoning}`);
+		}
+
+		if (judgement && !["descriptive", "short-answer"].includes(question.type)) {
+			await prisma.answer.update({
+				where: { id: ans.id },
+				data: {
+					aiGrade: judgement.awarded,
+					aiConfidence: judgement.confidence,
+					aiEvaluation: withJudgement(ans.aiEvaluation, judgement),
+					isFlagged: judgement.needsReview,
+				},
+			});
+		}
+
+		// Integrity agents run on written answers
 		if (
 			question.type === "descriptive" ||
 			question.type === "coding" ||
@@ -577,19 +603,17 @@ export async function runCompleteAIEvaluation(attemptId: string): Promise<void> 
 
 			// Coding answers are graded by the Vigil code engine (sandboxed test
 			// execution + rubric); text similarity must not overwrite those marks.
-			const isCoding = question.type === "coding";
 			await prisma.answer.update({
 				where: { id: ans.id },
-				data: isCoding
-					? { embedding: embeddingStr }
-					: {
-							aiGrade: Math.round((semanticResult.score / 100) * question.points * 10) / 10,
-							aiConfidence:
-								(semanticResult.confidence + plagResult.confidence + aiResult.confidence) / 3,
-							aiEvaluation: JSON.stringify(details),
-							isFlagged: plagResult.score > 30 || aiResult.score > 50 || semanticResult.score < 40,
+				data: judgement
+					? {
+							aiGrade: judgement.awarded,
+							aiConfidence: judgement.confidence,
+							aiEvaluation: withJudgement(JSON.stringify(details), judgement),
+							isFlagged: judgement.needsReview || plagResult.score > 30 || aiResult.score > 50,
 							embedding: embeddingStr,
-						},
+						}
+					: { embedding: embeddingStr },
 			});
 		}
 	}
@@ -656,12 +680,22 @@ export async function runCompleteAIEvaluation(attemptId: string): Promise<void> 
 	const certNumber = `IOS-${attempt.assessmentId.slice(0, 4).toUpperCase()}-${randomSerial}`;
 	const verifyCode = Math.random().toString(36).substring(2, 10).toUpperCase();
 
+	// Attempt total = sum of awarded marks (faculty marks win over AI marks).
+	// Coding marks that land later are added by the coding engine's recompute.
+	const graded = await prisma.answer.findMany({
+		where: { attemptId },
+		select: { aiGrade: true, manualGrade: true },
+	});
+	const total = graded.reduce((s, a) => s + (a.manualGrade ?? a.aiGrade ?? 0), 0);
+
 	// 5. Update complete AssessmentAttempt
 	const elapsed = Date.now() - startTime;
 	await prisma.assessmentAttempt.update({
 		where: { id: attemptId },
 		data: {
-			status: "graded",
+			// Negative marking can never take an attempt below zero.
+			score: Math.max(0, Math.round(total * 100) / 100),
+			status: needsFacultyReview ? "Faculty Review Required" : "graded",
 			integrityScore: riskResult.score,
 			plagiarismScore: plagScore,
 			aiDetectionScore: aiScore,

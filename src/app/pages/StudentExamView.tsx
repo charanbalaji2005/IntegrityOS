@@ -12,7 +12,6 @@ import {
   HelpCircle,
   Loader2,
   ScanFace,
-  Volume2,
   Activity,
   Sparkles,
   Eye,
@@ -30,11 +29,14 @@ import { enterExamFullscreen, exitExamFullscreen, useExamMonitoring } from "../p
 import { reportViolation } from "../proctoring/report-violation";
 import VoiceBriefing from "../components/exam/VoiceBriefing";
 import { PostExamFeedbackAgent } from "../components/PostExamFeedbackAgent";
+import { ExamResultsPanel } from "../components/student/ExamResultsPanel";
 import { QuestionAnswerInput, QuestionPrompt } from "../components/assessment/QuestionAnswerInput";
 import { flushCodingDrafts } from "../components/code/workspace-api";
 import { ExamMaterialsPanel } from "../components/assessment/ExamMaterialsPanel";
 import { isAnswered as hasAnswer, parseJson } from "../components/assessment/question-meta";
 import { LiveProctorMascot } from "../components/mascot/LiveProctorMascot";
+import { SentinelHoldOverlay, SentinelPopup, SentinelVoiceControls } from "../components/exam/SentinelPanel";
+import { useSentinel, useSentinelVoice } from "../proctoring/sentinel/use-sentinel";
 
 async function readApiError(res: Response, fallback: string): Promise<string> {
   try {
@@ -44,6 +46,38 @@ async function readApiError(res: Response, fallback: string): Promise<string> {
     return fallback;
   }
 }
+
+/**
+ * The hosted backend sleeps when idle and can drop or 502/503/504 requests
+ * while it wakes (up to about a minute). Retry those outages a few times;
+ * any other response is returned to the caller as-is.
+ */
+async function fetchRetryingOutages(url: string, init: RequestInit, attempts = 4): Promise<Response> {
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(url, init);
+      if (i >= attempts || ![502, 503, 504].includes(res.status)) return res;
+    } catch (err) {
+      if (init.signal?.aborted || i >= attempts) throw err;
+    }
+    await new Promise((r) => setTimeout(r, 2000 * i));
+    if (init.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  }
+}
+
+/** Server event types that Integrity Sentinel already explains to the candidate. */
+const SENTINEL_COVERED_EVENTS = new Set([
+  "SUSTAINED_HEAD_DEVIATION",
+  "ABSENT_CANDIDATE",
+  "MULTIPLE_INDIVIDUALS",
+  "PROHIBITED_OBJECT",
+  "CAMERA_DEGRADATION",
+  "BROWSER_UNFOCUSED",
+  "FULLSCREEN_EXITED",
+  // Eyes closed / mouth movement now come from Sentinel's eyes_closed and mouth_movement popups.
+  "SUSPECTED_SPEECH",
+  "PROLONGED_EYE_CLOSURE",
+]);
 
 interface StudentExamViewProps {
   assessmentId: string;
@@ -61,7 +95,7 @@ const SUBMISSION_STEPS = [
   "Detecting AI-assisted Content...",
   "Calculating Integrity Score...",
   "Generating Report...",
-  "Redirecting to Dashboard..."
+  "Preparing Your Results..."
 ];
 
 // IndexedDB helpers for offline recovery
@@ -170,6 +204,7 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
   const [showFaceMissingAlert, setShowFaceMissingAlert] = useState(false);
   const [examFinished, setExamFinished] = useState(false);
   const [showFeedbackAgent, setShowFeedbackAgent] = useState(false);
+  const [showResults, setShowResults] = useState(false);
   const [showResumeModal, setShowResumeModal] = useState(false);
 
   // Session lifecycle + agent health (server is the source of truth)
@@ -187,16 +222,22 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
     const ctrl = new AbortController();
     initAbortRef.current = ctrl;
     try {
-      const res = await fetch(`/api/assessments/${assessmentId}`, {
+      const res = await fetchRetryingOutages(`/api/assessments/${assessmentId}`, {
         headers: { "x-user-id": user.id, "x-user-role": "user" },
         signal: ctrl.signal,
       });
-      if (res.ok) {
+      // Any failure must leave the loading screen: never spin forever.
+      if (!res.ok) {
+        toast.error(await readApiError(res, "Could not load this assessment. Please try again."));
+        onClose();
+        return;
+      }
+      {
         const data = await res.json();
         setAssessment(data.data);
         
         // Start or resume attempt (body sends resumeReason if we know it, default "disconnect" for recovery)
-        const attemptRes = await fetch(`/api/assessments/${assessmentId}/start`, {
+        const attemptRes = await fetchRetryingOutages(`/api/assessments/${assessmentId}/start`, {
           method: "POST",
           headers: { 
             "Content-Type": "application/json",
@@ -266,8 +307,7 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
             setShowResumeModal(true);
           }
         } else {
-          const errData = await attemptRes.json();
-          toast.error(errData.message || "Failed to start exam.");
+          toast.error(await readApiError(attemptRes, "Failed to start exam."));
           onClose();
         }
       }
@@ -502,14 +542,23 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
 
   const [showMaterials, setShowMaterials] = useState(false);
 
+  // Every proctored exam records microphone audio with the session video and warns
+  // (only) on talking; ordinary background noise is ignored. Decided by the
+  // platform owner, independent of the per-exam "microphone analysis" toggle.
+  const microphoneMonitored = true;
+
+  // Integrity Sentinel speaks corrective instructions; audio monitoring must ignore that voice.
+  const sentinelVoice = useSentinelVoice();
+
   const monitoring = useExamMonitoring({
+    isSystemSpeaking: () => sentinelVoice.isSpeaking(),
     examActive: examStarted && !examFinished,
     examStarted,
     attemptId: attempt?.id ?? null,
     userId: user.id,
     cameraStream,
     browserLockdown: Boolean(assessment?.browserLockdown),
-    microphoneAnalysis: Boolean(assessment?.microphoneAnalysis),
+    microphoneAnalysis: microphoneMonitored,
     browserRules,
     captureFrame: () => captureFrame(480, 360, 0.7),
     captureLiveFrame: (focused) => (focused ? captureFrame(480, 360, 0.6) : captureFrame(320, 240, 0.5)),
@@ -536,6 +585,8 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
         setExamFinished(true);
       },
       onNotice: (message) => setRecentProctorAlerts((prev) => [message, ...prev].slice(0, 5)),
+      // Sentinel already gives the candidate a clear instruction for these.
+      shouldToastEvent: (type) => !SENTINEL_COVERED_EVENTS.has(type),
       onPenalty: (points) => {
         setWarningsCount((w) => w + 1);
         setIntegrityScore((sc) => Math.max(0, sc - points));
@@ -555,7 +606,26 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
       },
     },
   });
-  const { fullscreen, clientAgents, recording, device } = monitoring;
+  const { fullscreen, recording, device } = monitoring;
+
+  const sentinel = useSentinel({
+    active: examStarted && !examFinished,
+    attemptId: attempt?.id ?? null,
+    cameraStream,
+    voice: sentinelVoice,
+    live: monitoring.vision.live,
+    cameraLost: device.cameraLost,
+    micLost: device.micLost,
+    audio: {
+      enabled: microphoneMonitored,
+      micState: monitoring.audio.micState,
+      speechActive: monitoring.audio.speechActive,
+      noiseActive: monitoring.audio.noiseActive,
+      inputSilent: monitoring.audio.inputSilent,
+    },
+    fullscreen: { watched: browserRules ? browserRules.fullscreenExit : true, supported: fullscreen.supported, isFullscreen: fullscreen.isFullscreen },
+    network: monitoring.network.status,
+  });
 
   // Camera reconnect after a disconnect (the recording/vision agents pick up the new stream).
   const [isReconnectingCamera, setIsReconnectingCamera] = useState(false);
@@ -574,9 +644,7 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
   const networkStatus = monitoring.network.status;
   const latency = monitoring.network.latency;
   const showSlowNetworkAlert = monitoring.network.showSlowAlert;
-  const tabSwitches = monitoring.focus.tabSwitches;
   const backgroundNoise = monitoring.audio.noise;
-  const showNoiseAlert = monitoring.audio.showAlert;
   const proctorMetrics = monitoring.vision.metrics;
   const cameraQuality = monitoring.vision.cameraQuality;
   const agentHealth = monitoring.vision.agentHealth;
@@ -584,6 +652,33 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
   const monitoringLinkOk = monitoring.vision.linkOk;
   /** Connection too slow to run the exam: content hidden, timer frozen. */
   const networkHold = examStarted && !examFinished && monitoring.network.critical;
+  /** Camera picture too poor to proctor: Sentinel holds the exam and (within budget) the clock. */
+  const sentinelClockFrozen = examStarted && !examFinished && Boolean(sentinel.hold?.clockFrozen);
+
+  // Evidence confidence / camera quality are no longer shown in the side
+  // panel; instead the candidate gets a popup when they stay low for a while.
+  const LOW_EVIDENCE_THRESHOLD = 40;
+  const LOW_EVIDENCE_GRACE_MS = 5000;
+  const LOW_EVIDENCE_COOLDOWN_MS = 60000;
+  const [showLowEvidenceAlert, setShowLowEvidenceAlert] = useState(false);
+  const lowEvidenceDismissedAtRef = useRef(0);
+  const evidenceConfidence = proctorMetrics?.evidenceConfidence;
+  const evidenceLow = evidenceConfidence !== undefined && evidenceConfidence < LOW_EVIDENCE_THRESHOLD;
+  // Camera picture problems are handled by Integrity Sentinel's camera hold; this
+  // popup keeps covering low evidence confidence (and never stacks on the hold).
+  const lowEvidence = examStarted && !examFinished && evidenceLow && !sentinel.hold;
+
+  useEffect(() => {
+    if (!lowEvidence) {
+      setShowLowEvidenceAlert(false);
+      return;
+    }
+    if (showLowEvidenceAlert) return;
+    const sinceDismiss = Date.now() - lowEvidenceDismissedAtRef.current;
+    const delay = Math.max(LOW_EVIDENCE_GRACE_MS, LOW_EVIDENCE_COOLDOWN_MS - sinceDismiss);
+    const t = window.setTimeout(() => setShowLowEvidenceAlert(true), delay);
+    return () => window.clearTimeout(t);
+  }, [lowEvidence, showLowEvidenceAlert]);
 
   // Execute 3-Second Camera Posture Baseline Calibration.
   // Success is only shown when the server confirms a usable baseline.
@@ -721,7 +816,7 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
 
   // Timer countdown hook
   useEffect(() => {
-    if (!examStarted || timeLeft <= 0 || examFinished || networkHold) return;
+    if (!examStarted || timeLeft <= 0 || examFinished || networkHold || sentinelClockFrozen) return;
 
     const timer = setInterval(() => {
       setTimeLeft((prev) => {
@@ -739,7 +834,7 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [examStarted, timeLeft, examFinished, networkHold]);
+  }, [examStarted, timeLeft, examFinished, networkHold, sentinelClockFrozen]);
 
   // Log each network hold with its duration (the timer was frozen meanwhile).
   const holdStartedAtRef = useRef<number | null>(null);
@@ -940,12 +1035,13 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
     return () => clearInterval(interval);
   }, [showAnimation]);
 
-  // After the last step, hand over to the post-exam feedback agent.
+  // After the last step, show the on-the-spot AI evaluation; the post-exam
+  // feedback agent follows when the student continues.
   useEffect(() => {
     if (!showAnimation || currentStepIdx < SUBMISSION_STEPS.length - 1) return;
     const done = setTimeout(() => {
       setShowAnimation(false);
-      setShowFeedbackAgent(true);
+      setShowResults(true);
     }, 1000);
     return () => clearTimeout(done);
   }, [showAnimation, currentStepIdx]);
@@ -1048,9 +1144,9 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
               <div className="flex items-start gap-2">
                 <WifiOff className="size-4 text-amber-700 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm font-bold text-amber-900">Your connection is too slow to load the exam</p>
+                  <p className="text-sm font-bold text-amber-900">The exam is taking longer than usual to load</p>
                   <p className="text-xs text-amber-800 mt-1">
-                    Your timer has not started. You can keep waiting, or exit now and resume later from your
+                    Your connection may be slow, or the exam server may be waking up (this can take up to a minute). Your timer has not started. You can keep waiting, or exit now and resume later from your
                     dashboard with your full remaining time.
                   </p>
                 </div>
@@ -1282,9 +1378,9 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
                 )}
                 {isCalibrated && (
                   <p className="text-[10px] text-zinc-500 text-center">
-                    The exam opens in full screen and your camera{assessment?.microphoneAnalysis ? " and microphone are" : " is"} recorded
-                    for the whole session for faculty review. Leaving full screen, switching tabs, copy/paste and
-                    right-click are logged.
+                    The exam opens in full screen and your camera and microphone (video with sound) are recorded
+                    for the whole session for faculty review. Talking during the exam brings up a reminder. Leaving
+                    full screen, switching tabs, copy/paste and right-click are logged.
                   </p>
                 )}
 
@@ -1375,16 +1471,6 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
             const monitoringHealthy =
               monitoringLinkOk &&
               (!agentHealth || (agentHealth.faceDetector === "ok" && agentHealth.objectDetector === "ok"));
-            const healthLabel = (v?: string) =>
-              v === "ok" || v === "match" || v === "genuine"
-                ? { text: v === "match" ? "Verified" : "Running", cls: "text-emerald-400" }
-                : v === "failed" || v === "mismatch" || v === "suspicious"
-                ? { text: v === "mismatch" ? "Mismatch" : v === "suspicious" ? "Suspicious" : "Failed", cls: "text-rose-400" }
-                : v === "no_frame"
-                ? { text: "No frames", cls: "text-amber-400" }
-                : v === "not_enrolled"
-                ? { text: "Not enrolled", cls: "text-amber-400" }
-                : { text: v ? "Pending" : "Starting", cls: "text-zinc-400" };
 
             return (
               <>
@@ -1411,15 +1497,9 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
                       {monitoringHealthy ? "Proctoring active" : "Monitoring issue"}
                     </span>
 
-                    {recording.status === "recording" && (
-                      <span
-                        className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-[10px] font-bold text-red-300"
-                        title="This exam session is being recorded for faculty review"
-                      >
-                        <span className="size-2 rounded-full bg-red-500 animate-pulse" />
-                        REC
-                      </span>
-                    )}
+                    {/* Recording runs in the background (see useRecordingAgent); the
+                        candidate was told about it in the pre-exam briefing, and
+                        recording status is not shown during the exam. */}
                     {monitoring.channel.beingWatched && (
                       <span
                         className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[10px] font-bold text-sky-300"
@@ -1428,6 +1508,14 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
                         <Eye className="size-3" /> Proctor viewing
                       </span>
                     )}
+
+                    <SentinelVoiceControls
+                      lang={sentinel.lang}
+                      onLang={sentinel.setLang}
+                      muted={sentinel.muted}
+                      onMuted={sentinel.setMuted}
+                      voiceSupported={sentinel.voiceSupported}
+                    />
 
                     <div
                       className={`flex items-center gap-1.5 rounded-xl border px-2.5 sm:px-3.5 py-1.5 sm:py-2 ${
@@ -1606,7 +1694,7 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
 
                 {/* ---------- DRAWER BACKDROP (phone/tablet) ---------- */}
                 <div
-                  className={`lg:hidden fixed inset-0 z-[55] bg-black/60 backdrop-blur-[1px] transition-opacity ${showPalette ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+                  className={`lg:hidden fixed inset-0 z-[55] bg-black/60 backdrop-blur-[1px] transition-opacity ${showPalette && !examFinished ? "opacity-100" : "opacity-0 pointer-events-none"}`}
                   onClick={() => setShowPalette(false)}
                   aria-hidden="true"
                 />
@@ -1617,7 +1705,8 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
                 <aside
                   className={`fixed lg:static inset-y-0 right-0 z-[60] w-[88vw] max-w-sm lg:w-[300px] xl:w-[320px] lg:max-w-none shrink-0 bg-[#222222] border-l border-zinc-800 flex flex-col transition-transform duration-300 ease-out lg:translate-x-0 ${
                     showPalette ? "translate-x-0" : "translate-x-full"
-                  }`}
+                  } ${examFinished ? "hidden!" : ""}`}
+                  aria-hidden={examFinished || undefined}
                   aria-label="Questions and proctoring status"
                 >
                   <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-5 pt-[max(1rem,env(safe-area-inset-top))]">
@@ -1676,119 +1765,19 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
                       </div>
                     </div>
 
-                    {/* Integrity + confidence */}
-                    <div className="bg-zinc-900/60 rounded-xl p-3 border border-zinc-800 space-y-2.5">
+                    {/* Integrity score. Evidence confidence and the per-signal
+                        breakdown are hidden from the candidate; a low reading
+                        raises the "Low Evidence Quality" popup instead. */}
+                    <div className="bg-zinc-900/60 rounded-xl p-3 border border-zinc-800">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-zinc-300">Integrity score</span>
                         <span className={`text-sm font-extrabold ${integrityScore < 75 ? "text-amber-400" : "text-emerald-400"}`}>{integrityScore}%</span>
                       </div>
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-zinc-400">Evidence confidence</span>
-                        <span className={`font-bold ${(proctorMetrics?.evidenceConfidence ?? 0) < 60 ? "text-amber-400" : "text-zinc-200"}`}>
-                          {proctorMetrics?.evidenceConfidence !== undefined ? `${proctorMetrics.evidenceConfidence}%` : "Calculating"}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 text-[10px] text-zinc-400 border-t border-zinc-800/60">
-                        {[
-                          ["Identity", proctorMetrics?.identityScore],
-                          ["Camera", cameraQuality ? Math.round(cameraQuality.qualityScore) : undefined],
-                          ["Environment", proctorMetrics?.environmentScore],
-                          ["Behaviour", proctorMetrics?.behaviorScore],
-                        ].map(([label, value]) => (
-                          <div key={label as string} className="flex justify-between">
-                            <span>{label}</span>
-                            <span className="font-bold text-zinc-200">{value !== undefined ? `${value}%` : "—"}</span>
-                          </div>
-                        ))}
-                      </div>
                     </div>
 
-                    {/* Agent health: shows whether agents are actually processing */}
-                    <div className="space-y-2">
-                      <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Proctoring agents</span>
-                      <div className="rounded-xl border border-zinc-800 divide-y divide-zinc-800/70 text-[11px]">
-                        {[
-                          ["Face analysis", healthLabel(agentHealth?.faceDetector)],
-                          ["Object detection", healthLabel(agentHealth?.objectDetector)],
-                          ["Identity check", healthLabel(agentHealth?.identity)],
-                          ["Liveness", healthLabel(agentHealth?.liveness)],
-                        ].map(([label, h]) => {
-                          const hl = h as { text: string; cls: string };
-                          return (
-                            <div key={label as string} className="flex justify-between items-center px-3 py-2">
-                              <span className="text-zinc-400">{label as string}</span>
-                              <span className={`font-bold ${hl.cls}`}>{hl.text}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Client-side monitoring agents (run in this browser) */}
-                    <div className="space-y-2">
-                      <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">Browser agents</span>
-                      <div className="rounded-xl border border-zinc-800 divide-y divide-zinc-800/70 text-[11px]">
-                        {clientAgents.map((a) => (
-                          <div key={a.id} className="flex justify-between items-center gap-2 px-3 py-2">
-                            <span className="flex items-center gap-2 text-zinc-400 min-w-0">
-                              <span
-                                className={`size-1.5 rounded-full shrink-0 ${
-                                  a.status === "running"
-                                    ? "bg-emerald-500"
-                                    : a.status === "alert"
-                                    ? "bg-amber-500"
-                                    : a.status === "degraded"
-                                    ? "bg-rose-500"
-                                    : "bg-zinc-600"
-                                }`}
-                              />
-                              <span className="truncate">{a.name}</span>
-                            </span>
-                            <span
-                              className={`font-bold shrink-0 ${
-                                a.status === "running"
-                                  ? "text-emerald-400"
-                                  : a.status === "alert"
-                                  ? "text-amber-400"
-                                  : a.status === "degraded"
-                                  ? "text-rose-400"
-                                  : "text-zinc-500"
-                              }`}
-                            >
-                              {a.detail}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Session status */}
-                    <div className="rounded-xl border border-zinc-800 divide-y divide-zinc-800/70 text-[11px]">
-                      <div className="flex justify-between items-center px-3 py-2">
-                        <span className="text-zinc-400">Face status</span>
-                        <span className={`font-bold ${faceStatus === "Detected" ? "text-emerald-400" : "text-rose-400"}`}>{faceStatus}</span>
-                      </div>
-                      <div className="flex justify-between items-center px-3 py-2">
-                        <span className="text-zinc-400">Network</span>
-                        <span className="font-bold flex items-center gap-1.5">
-                          <span className={`size-2 rounded-full ${
-                            networkStatus === "Excellent" ? "bg-emerald-500" :
-                            networkStatus === "Good" ? "bg-yellow-500" :
-                            networkStatus === "Slow" ? "bg-orange-500" :
-                            networkStatus === "Poor" ? "bg-red-500" : "bg-zinc-500"
-                          }`} />
-                          {networkStatus} · <span className="font-mono font-normal">{latency} ms</span>
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center px-3 py-2">
-                        <span className="text-zinc-400">Tab switches</span>
-                        <span className={`font-bold ${tabSwitches > 2 ? "text-red-400" : "text-zinc-200"}`}>{tabSwitches}</span>
-                      </div>
-                      <div className="flex justify-between items-center px-3 py-2">
-                        <span className="text-zinc-400">Warnings</span>
-                        <span className="font-bold text-amber-400">{warningsCount}</span>
-                      </div>
-                    </div>
+                    {/* Proctoring / browser agents and session telemetry keep running
+                        in the background (useExamMonitoring); they are intentionally
+                        not rendered to the candidate. */}
 
                     {/* Questions palette */}
                     <div className="space-y-2">
@@ -1847,13 +1836,13 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
                   onClick={() => setShowPalette(true)}
                   className={`lg:hidden fixed right-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 w-24 sm:w-32 aspect-[4/3] rounded-xl overflow-hidden border-2 shadow-xl bg-zinc-950 cursor-pointer ${
                     monitoringHealthy ? "border-emerald-500/60" : "border-amber-500/80"
-                  }`}
+                  } ${examFinished ? "hidden!" : ""}`}
                   aria-label="Camera preview. Open proctoring status"
                 >
                   <video ref={miniVideoRef} autoPlay playsInline muted className="w-full h-full object-cover -scale-x-100" />
                   <span className={`absolute top-1.5 left-1.5 size-2 rounded-full ${monitoringHealthy ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />
                   <span className="absolute bottom-0 inset-x-0 bg-black/60 text-[9px] font-bold text-zinc-200 py-0.5 text-center">
-                    {integrityScore}% · {warningsCount} warn
+                    Questions
                   </span>
                 </button>
               </>
@@ -1908,27 +1897,35 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
         </div>
       )}
 
-      {/* Background Noise Warning Alert Popup */}
-      {showNoiseAlert && (
+      {/* Integrity Sentinel: corrective popup (5 s) and camera hold (blocking until fixed) */}
+      {examStarted && !examFinished && <SentinelPopup popup={sentinel.popup} onDismiss={sentinel.dismissPopup} />}
+      {examStarted && !examFinished && <SentinelHoldOverlay hold={sentinel.hold} onContinue={sentinel.continueAnyway} />}
+
+      {/* Low Evidence Quality Warning Alert Popup */}
+      {showLowEvidenceAlert && !showLookAwayAlert && !showFaceMissingAlert && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="max-w-[420px] w-[calc(100%-2rem)] bg-[#222222] border-2 border-amber-500/80 rounded-3xl p-6 text-center space-y-4 shadow-2xl">
-            <Volume2 className="size-16 text-amber-500 mx-auto animate-pulse" />
-            <h3 className="text-lg font-bold text-white">⚠ Background Noise Detected</h3>
-            <p className="text-xs text-zinc-300 font-semibold">Background sounds are coming. Please move to a quieter environment.</p>
-            <p className="text-xs text-zinc-450">Conversational volume or repeated background voices are flagged by the AI agent.</p>
+            <Camera className="size-16 text-amber-500 mx-auto animate-pulse" />
+            <h3 className="text-lg font-bold text-white">⚠ Low Evidence Quality</h3>
+            <p className="text-xs text-zinc-300 font-semibold">
+              The proctoring system cannot reliably verify your session right now.
+            </p>
+            <p className="text-xs text-zinc-450">Improve your lighting, clean the camera lens and keep your face clearly visible in the frame.</p>
             <button
               type="button"
               onClick={() => {
-                monitoring.audio.dismissAlert();
-                toast.info("Resuming focus...");
+                lowEvidenceDismissedAtRef.current = Date.now();
+                setShowLowEvidenceAlert(false);
+                toast.info("Resuming examination...");
               }}
               className="bg-amber-600 hover:bg-amber-700 text-white font-extrabold px-5 py-2.5 rounded-xl text-xs transition cursor-pointer shadow-md"
             >
-              Quiet Environment Confirmed
+              I've Fixed It
             </button>
           </div>
         </div>
       )}
+
 
       {/* Slow Network Overlay Banner */}
       {showSlowNetworkAlert && (
@@ -2122,6 +2119,17 @@ export default function StudentExamView({ assessmentId, user, onClose }: Student
             <p className="text-[10px] text-zinc-500">Session recovery will resume automatically once approved by the proctor.</p>
           </div>
         </div>
+      )}
+
+      {showResults && attempt && (
+        <ExamResultsPanel
+          attemptId={attempt.id}
+          assessmentTitle={assessment?.title}
+          onContinue={() => {
+            setShowResults(false);
+            setShowFeedbackAgent(true);
+          }}
+        />
       )}
 
       {showFeedbackAgent && attempt && (

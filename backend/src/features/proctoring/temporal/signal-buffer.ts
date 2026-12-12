@@ -53,6 +53,27 @@ export class TemporalSignalBuffer {
 		this.buffer = [];
 	}
 
+	/**
+	 * Mouth movement over the last `frames` single-face frames: true when the
+	 * mouth opened/closed at least `minChanges` times (lip movement, e.g.
+	 * talking) or stayed wide open on every one of them. A single open frame
+	 * (a yawn, a smile) is not enough.
+	 */
+	public recentMouthMovement(frames = 4, minChanges = 2): boolean {
+		const faces = this.buffer
+			.map((b) => b.face)
+			.filter((f) => f.detected && f.faceCount === 1 && f.mouth)
+			.slice(-frames);
+		if (faces.length < frames) return false;
+		let changes = 0;
+		for (let i = 1; i < faces.length; i++) {
+			if (Boolean(faces[i]!.mouth?.isMouthOpen) !== Boolean(faces[i - 1]!.mouth?.isMouthOpen))
+				changes++;
+		}
+		const alwaysWideOpen = faces.every((f) => f.mouth?.possibleSpeech);
+		return changes >= minChanges || alwaysWideOpen;
+	}
+
 	public analyzeWindow(): TemporalSummary {
 		if (this.buffer.length === 0) {
 			return {

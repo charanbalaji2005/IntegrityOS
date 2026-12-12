@@ -194,7 +194,7 @@ describe("scripted pilot (same cases for every system)", { timeout: 30000 }, () 
 		expect(ev.perCase).toHaveLength(12);
 		expect(a.fallbacks).toBe(12);
 		// Every case is still scored: the deployed workflow answered with the local engine.
-		expect(a.falseAlarms + (a.benignTotal - a.falseAlarms)).toBe(6);
+		expect([a.benignTotal, a.violationTotal]).toEqual([6, 6]);
 		expect([a.falseAlarms, a.missedViolations]).toEqual([c.falseAlarms, c.missedViolations]);
 		expect(Object.values(ev.fallbackReasons).reduce((x, y) => x + y, 0)).toBe(12);
 	});

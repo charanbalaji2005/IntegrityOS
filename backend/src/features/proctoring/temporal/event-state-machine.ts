@@ -25,10 +25,18 @@ export interface StateTransitionResult {
  */
 export class ProctorEventStateMachine {
 	private readonly confirmationThresholdMs: number;
+	/**
+	 * A "not present" sample this soon after the last positive one is treated
+	 * as a detector miss, not as the condition ending. Object detection flickers
+	 * from frame to frame (a hand-held phone is found in one frame and missed in
+	 * the next), so without this a phone was almost never confirmed.
+	 */
+	private readonly missToleranceMs: number;
 	private context: EventStateContext;
 
-	constructor(eventType: string, confirmationThresholdMs = 3000) {
+	constructor(eventType: string, confirmationThresholdMs = 3000, missToleranceMs = 0) {
 		this.confirmationThresholdMs = confirmationThresholdMs;
+		this.missToleranceMs = missToleranceMs;
 		this.context = {
 			eventType,
 			state: "IDLE",
@@ -70,6 +78,12 @@ export class ProctorEventStateMachine {
 			} else if (this.context.state === "CONFIRMED") {
 				this.context.persistenceMs = timestamp - this.context.firstObservedAt;
 			}
+		} else if (
+			this.missToleranceMs > 0 &&
+			(this.context.state === "SUSPECTED" || this.context.state === "CONFIRMED") &&
+			timestamp - this.context.lastObservedAt <= this.missToleranceMs
+		) {
+			// Likely a detector miss: hold the current state until the next sample.
 		} else {
 			// Condition is not present in current sample
 			if (this.context.state === "SUSPECTED") {

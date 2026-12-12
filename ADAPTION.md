@@ -115,7 +115,40 @@ flowchart LR
 
 ## 8. Measured results
 
-**No numbers are invented here.** Measured on the development database (2026-12-12): 4 real submitted sessions.
+**No numbers are invented here.**
+
+### 8a. Scripted pilot: same 12 cases, three systems (2026-12-12)
+
+This is a **scripted pilot, not real-world accuracy.**
+- **The cases:** 12 sessions built from synthetic proctoring events. No real student data was used.
+- **The labels:** each case was labelled "should be reviewed" or "should not be reviewed" before any system ran on it. 6 cases are harmless or technical; 6 are clear policy violations.
+- **The rule for "sent to review":** one definition for every system. A session counts as sent to review if its label is `requires_human_review` or `potential_policy_violation`.
+- **The Adaption workflow:** this is the deployed path, Adaption's answer or the local fallback when a call fails. A failed call stays in the comparison, scored with the fallback's answer.
+
+| System | False alarms (of 6) | Missed violations (of 6) | Fallbacks (of 12) |
+|---|---|---|---|
+| Original rules (before HackOdisha) | 6 | 0 | n/a |
+| Local context engine | **0** | 0 | n/a |
+| Adaption workflow (`glm-5.3-flash`) + local fallback | 2 | 0 | 0 |
+
+**What this shows:**
+- The rule change removed every false alarm on these cases without missing a violation.
+- **The local engine did better than Adaption here.** Adaption also sent two harmless sessions to review: B5 (reading questions aloud) and B6 (an OS pop-up stole focus once).
+- Adaption did label the Wi-Fi and webcam cases more precisely, as `technical_interruption` where the local engine said `insufficient_evidence`. Neither sends those cases to review.
+
+**Caveats:**
+- n = 12, from one run.
+- The cases were written by the same team that built the context engine. This shows the engine behaves as designed, not that it generalises.
+- A review flag means a person should look. It is not a cheating verdict.
+
+**Files:**
+- Case list: [`backend/eval/scripted-pilot/cases.json`](backend/eval/scripted-pilot/cases.json)
+- Raw outputs per case and system: [`backend/eval/scripted-pilot/`](backend/eval/scripted-pilot/)
+- Results table: [`RESULTS.md`](backend/eval/scripted-pilot/RESULTS.md)
+
+### 8b. Live development sessions (unlabelled)
+
+Measured on the development database (2026-12-12): 4 real submitted sessions.
 
 | Session events (merged episodes) | Original rules | Context engine | Adaption (`glm-5.3-flash`) |
 |---|---|---|---|
@@ -149,7 +182,9 @@ npx tsx -r tsconfig-paths/register src/features/adaption/cli.ts adapt <datasetId
 npx tsx -r tsconfig-paths/register src/features/adaption/cli.ts adapt <datasetId> --run   # deduplicate
 npx tsx -r tsconfig-paths/register src/features/adaption/cli.ts refresh <datasetId>
 npx tsx -r tsconfig-paths/register src/features/adaption/cli.ts benchmark
-npx vitest run src/features/adaption                                                       # 13 unit tests
+npx tsx -r tsconfig-paths/register src/features/adaption/cli.ts scripted                  # 12-case scripted pilot → eval/scripted-pilot/
+npx tsx -r tsconfig-paths/register src/features/adaption/cli.ts scripted --offline --no-adaption   # same, no DB, no API calls
+npx vitest run src/features/adaption                                                       # 16 unit tests
 ```
 
 ## 10. Live demo script (about 4 minutes)
@@ -161,16 +196,32 @@ The demo opens with the result, then shows two cases that explain it, and ends o
    - The pilot is 12 synthetic sessions, labelled before testing: 6 harmless or technical, 6 clear violations.
    - Read the three systems' **false alarms** and **missed violations**, and the Adaption workflow's **fallback count**.
    - Read the verdict sentence out loud. It's computed from the numbers.
+   - Measured result (scripted pilot, `glm-5.3-flash`):
+
+     | System | False alarms | Missed violations |
+     |---|---|---|
+     | Original rules | 6 of 6 | 0 of 6 |
+     | Local context engine | 0 of 6 | 0 of 6 |
+     | Adaption workflow | 2 of 6 (B5, B6) | 0 of 6 |
+
+     There were 0 fallbacks.
+   - Say it plainly: the new workflow stops sending innocent students to review, and misses nothing. On this pilot, **the local engine did that, not Adaption.**
 3. **A harmless interruption that doesn't need review (60 s).**
    - Click **B3 · Wi-Fi drops twice and reconnects**, or **B4 · Webcam disconnects briefly**.
    - Walk through the timeline: network problem, browser focus lost while reconnecting, session reconnected.
-   - The original rules send it to review. Show what the new workflow does with it.
+   - The original rules send it to review. The local engine and the Adaption workflow both correctly keep it out of review.
 4. **A real violation that reaches faculty (60 s).**
    - Click **V1 · Second person whispering answers**.
    - The timeline reads as plain evidence: a second person in frame for ~25 s and speech at the same time, then again later.
    - It's sent for review with a priority, an explanation and possible innocent explanations. Stress that a human makes the decision, not the model.
 5. **Optional, live (45 s).** Sign in as `demo.student@integrityos.app` / `DemoPortal@2026` and take the demo exam: look away, mute the Wi-Fi briefly, then submit. In the review queue, show the three classifications and the PDF report.
-6. **Close on the comparison table (15 s).** Return to the scripted card. State the numbers as measured, how many Adaption calls fell back, and what Adaption adds beyond the local rules (or that it didn't, on this pilot).
+6. **Close on the comparison table (30 s).** Return to the scripted card and state the numbers as measured.
+   - **Where Adaption didn't help.** It sent two harmless sessions to review: B5, reading questions aloud (which can be an accessibility need), and B6, an OS pop-up taking focus. So it is **not** the active classifier. The activation gate keeps the local engine until Adaption matches or beats it on held-out reviewed sessions.
+   - **What Adaption does add.**
+     - It writes plain-language explanations and innocent alternatives for each session, independently of the local rules.
+     - It provides the pipeline (reviewed labels → Adaptive Data deduplication and quality grading → AutoScientist) that can turn faculty reviews into a model trained on this platform's own data.
+   - **Don't claim a gain the table doesn't show.**
+   - **Caveat to state out loud.** The same team wrote the 12 cases and the local engine's rules, so the engine's 0 / 0 is optimistic. The real test is the held-out benchmark on independently reviewed sessions, with independently written cases.
 
 What **not** to show: training runs or dataset uploads unless they've genuinely finished; held-out metrics if there are no reviewed sessions (the card says so); any percentage that isn't on screen.
 
