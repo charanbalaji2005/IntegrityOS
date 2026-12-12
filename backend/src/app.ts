@@ -13,6 +13,7 @@ import { authenticationRouter } from "./features/authentication/routes/authentic
 import { isTwoFactorPending } from "./features/authentication/services/two-factor-service";
 import { chatRouter } from "./features/chat/routes/chat-routes";
 import { codingRouter } from "./features/coding/routes/coding-routes";
+import { adaptionRouter } from "./features/adaption/adaption-routes";
 import { courseRouter } from "./features/courses/routes/course-routes";
 import { examFeedbackRouter } from "./features/exam-feedback/routes/exam-feedback-routes";
 import { facultyAssistantRouter } from "./features/faculty-assistant/routes/faculty-assistant-routes";
@@ -411,6 +412,7 @@ app.use("/api/courses", courseRouter);
 app.use("/api/study-materials", studyMaterialRouter);
 app.use("/api/faculty-assistant", facultyAssistantRouter);
 app.use("/api/coding", codingRouter);
+app.use("/api/adaption", adaptionRouter);
 app.use("/api/voice", voiceVivaRouter);
 
 app.use(notFound);

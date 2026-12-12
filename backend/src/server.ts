@@ -89,6 +89,10 @@ async function initialiseData() {
 	);
 	startAssignmentScheduler();
 
+	// Adaption AI: poll dataset/training jobs and enforce prediction retention.
+	const { startAdaptionPoller } = await import("./features/adaption/adaption-service");
+	startAdaptionPoller();
+
 
 
 	// Vigil coding: poll the Judge0 sandbox for runs and process evaluation jobs.

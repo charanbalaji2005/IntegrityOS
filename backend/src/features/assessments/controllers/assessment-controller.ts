@@ -8,6 +8,7 @@ import { sendSuccess } from "@/utils/response";
 import { emitToUser, getIO } from "../../../providers/socket";
 import { finalizeCodingForAttempt } from "../../coding/services/workspace-service";
 import { isDemoEmail } from "../../demo/demo-accounts";
+import { analyzeOnSubmit } from "../../adaption/adaption-service";
 import {
 	applyBuilderPayload,
 	assessmentScalarData,
@@ -677,6 +678,9 @@ export async function submitAttempt(req: Request, res: Response): Promise<void> 
 	} catch (err) {
 		console.error("[submit] Coding finalisation failed:", err);
 	}
+
+	// Adaption AI incident analysis (background; never blocks or fails the submit).
+	analyzeOnSubmit(attemptId);
 
 	// Queue the evaluation job
 	await prisma.evaluationJob.create({

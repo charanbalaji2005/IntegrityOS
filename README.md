@@ -121,6 +121,10 @@ Reports   ▸  Analytics    ▸  Security Operations  ▸  Settings
 
 ---
 
+## 🤖 Adaption AI incident intelligence (HackOdisha)
+
+Proctoring alerts are normalised into anonymized incidents and classified three ways: the original rules, a local context-aware engine, and an Adaption-hosted LLM. Each session gets a 0–100 **review priority**, which is not a verdict. Administrators review sessions, and their labels feed versioned datasets that go through Adaption's Adaptive Data and AutoScientist. Benchmarks are measured on held-out sessions. See **[ADAPTION.md](ADAPTION.md)** for the architecture, privacy safeguards, results and demo script.
+
 ## 🖼️ Screenshots
 
 > Add your screenshots to a `docs/screenshots/` folder and update the paths below.

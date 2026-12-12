@@ -52,6 +52,11 @@ services:
       # Code execution: free Render can't run a sandbox. Point these at a Judge0
       # server (infra/judge0) to enable compiling; until then runs report
       # "execution service unavailable". Never set ALLOW_UNSANDBOXED_CODE here.
+      # Adaption AI (server-side only; never a VITE_ variable)
+      - key: ADAPTION_API_KEY
+        sync: false
+      - key: ADAPTION_MODEL
+        sync: false
       - key: JUDGE0_URL
         sync: false
       - key: JUDGE0_AUTH_TOKEN

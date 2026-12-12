@@ -270,8 +270,10 @@ export default function App() {
   const [showPassword, setShowPassword] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const [email, setEmail] = useState("charanbalajineelampalli752005@gmail.com");
-  const [password, setPassword] = useState("752006");
+  // Never pre-fill real credentials: the multi-portal account reaches the admin
+  // portal. Visitors use the demo accounts shown on each login page.
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [session, setSession] = useState<any>(null);
@@ -969,8 +971,7 @@ export default function App() {
     localStorage.removeItem("activeRole");
     setUser(null);
     setSession(null);
-    setEmail("charanbalajineelampalli752005@gmail.com");
-    setPassword("752006");
+    setEmail("");
     setPassword("");
     setView("login");
     setShowAdminPanel(false);

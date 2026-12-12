@@ -49,6 +49,7 @@ import { MAX_FACULTY_SECTIONS, SectionPicker, parseSectionList } from "../app/co
 import { GroqLiveMonitorPanel } from "../app/components/GroqLiveMonitorPanel";
 import { AdminVerificationPanel } from "./AdminVerificationPanel";
 import { AdminFeedbackPanel } from "./AdminFeedbackPanel";
+import { AdaptionPanel } from "./AdaptionPanel";
 import { MessageSquareText as FeedbackTabIcon } from "lucide-react";
 import { BadgeCheck as VerificationTabIcon } from "lucide-react";
 import { GROQ_MODEL, GROQ_API_KEY } from "../app/services/groq-service";
@@ -74,6 +75,7 @@ export function AdminPanelView({ user, handleBack, parseUserAgent }: AdminPanelV
 		| "support"
 		| "audit"
 		| "feedback"
+		| "adaption"
 		| "materials"
 		| "messages"
 		| "settings"
@@ -1010,6 +1012,7 @@ export function AdminPanelView({ user, handleBack, parseUserAgent }: AdminPanelV
 			items: [
 				{ id: "assessments", label: "Assessments Control", icon: Sliders },
 				{ id: "feedback", label: "Exam Feedback", icon: FeedbackTabIcon },
+				{ id: "adaption", label: "Adaption AI", icon: Cpu },
 				{ id: "materials", label: "Study Materials", icon: Library },
 			],
 		},
@@ -1077,6 +1080,7 @@ export function AdminPanelView({ user, handleBack, parseUserAgent }: AdminPanelV
 					{/* STUDENT ENROLMENT VERIFICATION */}
 					{activeTab === "verification" && <AdminVerificationPanel />}
 					{activeTab === "feedback" && <AdminFeedbackPanel />}
+					{activeTab === "adaption" && <AdaptionPanel />}
 					{activeTab === "materials" && (
 						<motion.div key="materials-tab" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
 							<StudyMaterialsPanel mode="admin" />

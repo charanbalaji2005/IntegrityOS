@@ -319,6 +319,7 @@ model AssessmentAttempt {
   codeDrafts      CodeDraft[]
   codeExecutions  CodeExecution[]
   codeSubmissions CodeSubmission[]
+  adaptionPredictions AdaptionPrediction[]
 
   @@map("assessment_attempts")
 }
@@ -1433,4 +1434,180 @@ model VoiceAgentLog {
 
   @@index([sessionId, createdAt])
   @@map("voice_agent_logs")
+}
+
+// ───────────────────────── Adaption AI: incident intelligence ─────────────────────────
+// Proctoring events → anonymized session incidents → classification (rules baseline,
+// context engine, Adaption LLM) → human review → versioned datasets → Adaption
+// Adaptive Data / AutoScientist. Raw video, biometrics, PII and answers never leave.
+
+/// One classification of one exam session's incidents by one system.
+model AdaptionPrediction {
+  id               String               @id @default(cuid())
+  attemptId        String
+  attempt          AssessmentAttempt    @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  /// HMAC of the attempt id: the only session identifier that leaves the platform.
+  sessionHash      String
+  /// "rules" (pre-existing behaviour) | "context" (local engine) | "adaption" (Adaption LLM)
+  source           String
+  modelVersionId   String?
+  category         String
+  confidence       Float
+  reviewPriority   Int
+  priorityBand     String
+  explanation      String
+  alternatives     String               @default("[]")
+  recommendedAction String
+  evidence         String               @default("[]")
+  /// The anonymized incident record that was classified (JSON).
+  features         String
+  latencyMs        Int?
+  fallbackReason   String?
+  createdAt        DateTime             @default(now())
+  feedback         AdaptionFeedback[]
+
+  @@index([attemptId, createdAt])
+  @@index([source, createdAt])
+  @@map("adaption_predictions")
+}
+
+/// Administrator review of a prediction; reviewed samples become training labels.
+model AdaptionFeedback {
+  id                  String             @id @default(cuid())
+  predictionId        String
+  prediction          AdaptionPrediction @relation(fields: [predictionId], references: [id], onDelete: Cascade)
+  attemptId           String
+  reviewerId          String
+  reviewerName        String
+  /// confirm | dismiss | correct | technical | note
+  action              String
+  /// Final human label (one of the five categories); null for notes.
+  label               String?
+  notes               String?
+  approvedForTraining Boolean            @default(false)
+  createdAt           DateTime           @default(now())
+
+  @@index([attemptId])
+  @@index([createdAt])
+  @@map("adaption_feedback")
+}
+
+/// A versioned, session-split dataset built from reviewed, anonymized incidents.
+model AdaptionDataset {
+  id                String                @id @default(cuid())
+  version           Int                   @unique
+  trainRows         Int
+  valRows           Int
+  testRows          Int
+  labelDistribution String
+  /// JSON: source feedback ids, filters, split seed, build time, builder.
+  provenance        String
+  /// Test-split session hashes (kept local for benchmarking).
+  testSessions      String                @default("[]")
+  adaptionDatasetId String?
+  /// local | uploading | processing | awaiting_input | succeeded | failed
+  adaptionStatus    String                @default("local")
+  adaptRunId        String?
+  evaluation        String?
+  validRows         Int?
+  invalidRows       Int?
+  error             String?
+  createdById       String
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  trainingJobs      AdaptionTrainingJob[]
+
+  @@map("adaption_datasets")
+}
+
+/// An AutoScientist run (Adaption's automated fine-tuning).
+model AdaptionTrainingJob {
+  id            String          @id @default(cuid())
+  datasetId     String
+  dataset       AdaptionDataset @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  experimentId  String          @unique
+  status        String
+  model         String?
+  bestWinRate   Float?
+  iterations    Int?
+  maxIterations Int?
+  downloadable  Boolean         @default(false)
+  error         String?
+  raw           String?
+  createdById   String
+  createdAt     DateTime        @default(now())
+  completedAt   DateTime?
+
+  @@map("adaption_training_jobs")
+}
+
+/// Classifier versions; only one is active. Activation is gated by a benchmark.
+model AdaptionModelVersion {
+  id            String    @id @default(cuid())
+  name          String
+  /// context-engine | adaption-llm
+  kind          String
+  /// Adaption model id (from GET /models) for adaption-llm
+  modelId       String?
+  promptVersion String?
+  /// candidate | active | retired
+  status        String    @default("candidate")
+  metrics       String?
+  benchmarkId   String?
+  notes         String?
+  activatedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@map("adaption_model_versions")
+}
+
+/// Same held-out test set, every system: measured metrics only.
+model AdaptionBenchmark {
+  id             String   @id @default(cuid())
+  datasetVersion Int?
+  testSamples    Int
+  results        String
+  notes          String?
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  @@map("adaption_benchmarks")
+}
+
+/// Every call to the Adaption API (latency, status) for the usage panel.
+model AdaptionApiCall {
+  id        String   @id @default(cuid())
+  endpoint  String
+  method    String
+  status    Int?
+  ok        Boolean
+  latencyMs Int
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("adaption_api_calls")
+}
+
+/// Singleton configuration (risk weights, thresholds, privacy switches).
+model AdaptionConfig {
+  id        String   @id @default("default")
+  config    String
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+
+  @@map("adaption_config")
+}
+
+model AdaptionAuditLog {
+  id        String   @id @default(cuid())
+  actorId   String
+  actorName String
+  action    String
+  target    String?
+  details   String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("adaption_audit_logs")
 }

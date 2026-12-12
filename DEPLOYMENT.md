@@ -52,17 +52,17 @@ If you prefer to configure each instance manually in the Render dashboard, follo
    |---|---|---|
    | `NODE_ENV` | `production` | Production mode |
    | `PORT` | `10000` | Render default port |
-   | `DATABASE_URL` | `postgresql://...` | PostgreSQL connection string (Neon, Supabase, or Render Postgres) |
-   | `ADMIN_EMAIL` | `charanbalajineelampalli752005@gmail.com` | Default platform administrator email |
-   | `ADMIN_PASSWORD` | `752006` | Default administrator password |
-   | `GROQ_API_KEY` | `gsk_... (your Groq API Key)` | Groq API Key |
+   | `DATABASE_URL` | *(set in Render: your Postgres connection string)* | PostgreSQL connection string (Neon, Supabase, or Render Postgres) |
+   | `ADMIN_EMAIL` | *(your admin email)* | Default platform administrator email |
+   | `ADMIN_PASSWORD` | *(set a strong password in Render)* | Default administrator password |
+   | `GROQ_API_KEY` | *(your Groq API key: set in Render, never commit)* | Groq API Key |
    | `GROQ_CHAT_MODEL` | `openai/gpt-oss-120b` | Groq Active Model |
    | `LLM_PROVIDER` | `groq` | Provider selector |
    | `BETTER_AUTH_SECRET` | *(Generate a 32+ character random string)* | Auth secret token |
    | `BETTER_AUTH_URL` | `https://<your-backend>.onrender.com` | Your backend Render URL |
    | `FRONTEND_URL` | `https://<your-frontend>.onrender.com` | Your frontend Render URL |
-   | `SMTP_USER` | `neelampallicharanbalaji14@gmail.com` | SMTP Username |
-   | `SMTP_PASS` | `hwipnbegmfaoxfju` | SMTP App Password |
+   | `SMTP_USER` | *(your Gmail address)* | SMTP Username |
+   | `SMTP_PASS` | *(Gmail app password: set in Render, never commit)* | SMTP App Password |
 
 5. Click **Create Web Service**. Once deployed, copy your backend URL (e.g. `https://integrityos-backend.onrender.com`).
 
@@ -92,7 +92,7 @@ If you prefer to configure each instance manually in the Render dashboard, follo
    | Key | Value | Description |
    |---|---|---|
    | `VITE_API_URL` | `https://integrityos-backend.onrender.com` | Your deployed backend Render URL |
-   | `VITE_GROQ_API_KEY` | `gsk_... (your Groq API Key)` | Groq API Key |
+   | `VITE_GROQ_API_KEY` | *(leave unset: anything VITE_* is public in the browser)* | Groq API Key |
    | `VITE_GROQ_MODEL` | `openai/gpt-oss-120b` | Active Groq Model |
 
 6. Click **Create Static Site**.

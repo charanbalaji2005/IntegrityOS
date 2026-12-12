@@ -111,6 +111,14 @@ const envSchema = z.object({
 	CODE_EVAL_CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.7),
 
 	// Groq & OpenAI & Ollama LLMs
+	// Adaption Labs (https://docs.adaptionlabs.ai). Server-side only: never VITE_*.
+	ADAPTION_API_KEY: z.string().optional(),
+	ADAPTION_BASE_URL: z.string().url().default("https://api.prod.adaptionlabs.ai"),
+	/** Hosted model id for incident classification (pick one from GET /api/v1/models). */
+	ADAPTION_MODEL: z.string().optional(),
+	ADAPTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
+	/** Secret for pseudonymous session hashes sent to Adaption (defaults to BETTER_AUTH_SECRET). */
+	ADAPTION_HASH_SECRET: z.string().optional(),
 	GROQ_API_KEY: z.string().optional(),
 	GROQ_CHAT_MODEL: z.string().default("openai/gpt-oss-120b"),
 	/** Reasoning model: faculty AI assistant, proctoring reports, evaluation. */
