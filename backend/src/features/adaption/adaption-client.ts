@@ -126,6 +126,8 @@ export function chatCompletion(body: {
 	temperature?: number;
 	max_completion_tokens?: number;
 	seed?: number;
+	/** Documented values: none … max. Reasoning models spend completion tokens on this. */
+	reasoning_effort?: "none" | "low" | "medium" | "high";
 }) {
 	return adaptionRequest<ChatCompletion>("POST", "/chat/completions", body);
 }

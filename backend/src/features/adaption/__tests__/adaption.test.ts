@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildEpisodes, buildIncident, classifyContext, classifyRules, DEFAULT_RISK_CONFIG, kindOf, reviewPriority } from "../incidents";
 import { computeMetrics, splitOf } from "../metrics";
 
+// Never touch the real database from unit tests (the client logs every call).
+vi.mock("../../../database", () => ({ prisma: { adaptionApiCall: { create: vi.fn(async () => ({})) } } }));
+
 const T0 = new Date("2026-12-12T10:00:00Z");
 const at = (sec: number) => new Date(T0.getTime() + sec * 1000);
 const policy = { webcam: true, browserLockdown: true, tabSwitchDetection: true, faceVerification: true };

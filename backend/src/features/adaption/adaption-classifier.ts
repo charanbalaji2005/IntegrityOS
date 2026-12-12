@@ -78,7 +78,11 @@ export async function classifyWithAdaption(inc: IncidentRecord, cfg: RiskConfig,
 			],
 			response_format: { type: "json_object" },
 			temperature: 0,
-			max_completion_tokens: 400,
+			// Hosted models reason before answering; with a small budget the answer is
+			// cut off (finish_reason "length", empty content). Keep reasoning low and
+			// leave room for the JSON.
+			reasoning_effort: "low",
+			max_completion_tokens: 1500,
 		});
 		const parsed = parseModelOutput(res.choices?.[0]?.message?.content);
 		if (!parsed) {

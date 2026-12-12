@@ -117,12 +117,16 @@ flowchart LR
 
 **No numbers are invented here.** Measured on the development database (2026-12-12): 4 real submitted sessions.
 
-| Session events (merged episodes) | Original rules | Context engine |
-|---|---|---|
-| speech ×11, network ×6, head ×6, tab ×2, interruption | requires_human_review | insufficient_evidence (priority 22, low) |
-| speech ×1, network ×2, interruption | requires_human_review | insufficient_evidence (6, low) |
-| speech ×2, network ×1, interruption | requires_human_review | insufficient_evidence (8, low) |
-| speech ×1, network ×4, devtools/clipboard ×1, interruption | requires_human_review | insufficient_evidence (12, low) |
+| Session events (merged episodes) | Original rules | Context engine | Adaption (`glm-5.3-flash`) |
+|---|---|---|---|
+| speech ×11, network ×6, head ×6, tab ×2, interruption | requires_human_review (100) | insufficient_evidence (22) | requires_human_review (22) |
+| speech ×1, network ×2, interruption | requires_human_review (45) | insufficient_evidence (12) | insufficient_evidence (12) |
+| speech ×2, network ×1, interruption | requires_human_review (40) | insufficient_evidence (8) | requires_human_review (8) |
+| speech ×1, network ×4, devtools/clipboard ×1, interruption | requires_human_review (30) | insufficient_evidence (6) | requires_human_review (6) |
+
+Numbers in brackets are the review priority. Adaption's live calls averaged about 6 s each. Model choice was based on measurement:
+- `deepseek-v4-flash` and `glm-5.3-flash` both initially returned empty content, because reasoning used the whole token budget (`finish_reason: length`).
+- With the documented `reasoning_effort: "low"`, both returned valid JSON. `glm-5.3-flash` used 135 completion tokens versus 660, so it was selected.
 
 These sessions have **no human labels yet**, so precision, recall and F1 can't be measured. Running `benchmark` before there are reviews refuses with "No labelled sessions in the held-out test split yet". Run the benchmark after reviewing sessions; the dashboard then shows the measured comparison.
 
