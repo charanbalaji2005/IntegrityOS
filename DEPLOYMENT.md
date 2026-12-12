@@ -129,3 +129,26 @@ npx tsx src/database/seed.ts
    ```
 2. **Frontend Verification:**
    Visit `https://<your-frontend-app>.onrender.com/`. The web app will load, connecting to the backend instance and the Groq LLM live proctoring service.
+
+## Voice AI vivas (VivaAI / CodeVerify AI / IntegrityAI)
+
+Student tab **Voice Viva** and faculty tab **Voice Assessments**. API under `/api/voice` (`GET /api/voice/status` reports provider health).
+
+Pipeline: browser mic (Web Audio, VAD, barge-in) → `POST /sessions/:id/transcribe` (Groq Whisper; audio is never stored) → `POST /sessions/:id/turn` (Groq LLM examiner, JSON output checked by deterministic rules) → browser speech synthesis. Falls back to browser speech recognition, then to typed answers.
+
+Environment (backend):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GROQ_API_KEY` | — | **Required** for vivas (LLM + Whisper) |
+| `VOICE_STT_PROVIDER` | `groq` | `browser` = client-side recognition only |
+| `VOICE_STT_MODEL` | `whisper-large-v3-turbo` | Whisper model |
+| `VOICE_SESSION_TOKEN_BUDGET` | `60000` | Per-viva LLM token cap; the viva concludes when reached |
+| `VOICE_RETENTION_DAYS` | `180` | Transcripts are redacted after this |
+
+Database: migration `20261201000000_voice_ai` (additive) is applied by the existing `prisma migrate deploy` build step.
+
+Requirements and limits:
+- Microphone access needs HTTPS (or localhost). Students can always answer by typing.
+- Groq's free tier allows ~8,000 tokens/min on `openai/gpt-oss-20b`; each examiner turn uses ~1–2.5k, so a free key supports roughly one active viva at a time. Use a paid tier for classes.
+- Spoken Hindi/Telugu/Tamil quality depends on voices installed in the student's browser/OS.

@@ -75,17 +75,17 @@ model PasswordHistory {
 }
 
 model Session {
-  id        String   @id @default(cuid())
-  userId    String
-  token     String   @unique
-  expiresAt DateTime
-  ipAddress String?
-  userAgent String?
+  id               String   @id @default(cuid())
+  userId           String
+  token            String   @unique
+  expiresAt        DateTime
+  ipAddress        String?
+  userAgent        String?
   /// True until the second step (emailed code) is completed for accounts with 2FA on.
   /// Pending sessions are treated as signed out everywhere except the 2FA endpoints.
-  twoFactorPending Boolean @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  twoFactorPending Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -1292,4 +1292,145 @@ model FriendRequest {
   @@unique([senderId, receiverId])
   @@index([receiverId, status])
   @@map("friend_requests")
+}
+
+// ─── Voice AI assessments (VivaAI / CodeVerify AI / IntegrityAI) ─────────────
+// Linked to users/assessments by id only, so existing models stay untouched.
+
+/// One voice (or text-fallback) viva. Owned by the student; reviewable by the faculty
+/// who owns the linked assessment. AI scores are advisory until faculty review.
+model VoiceSession {
+  id                  String           @id @default(cuid())
+  studentId           String
+  facultyId           String?
+  assessmentId        String?
+  codeSubmissionId    String?
+  /// Set when the viva is an attempt at a faculty-assigned VoiceAssessment
+  voiceAssessmentId   String?
+  voiceAssessment     VoiceAssessment? @relation(fields: [voiceAssessmentId], references: [id], onDelete: SetNull)
+  /// "viva" | "code"
+  agent               String           @default("viva")
+  subject             String
+  /// Submitted work the examiner questions (untrusted data)
+  sourceCode          String?
+  programmingLanguage String?
+  /// JSON: deterministic code analysis
+  codeAnalysis        String?
+  /// "en" | "hi" | "te" | "ta" | "auto"
+  spokenLanguage      String           @default("en")
+  /// JSON: { maxQuestions, durationMinutes, difficulty, rubric[] }
+  config              String
+  /// "created" | "active" | "completed"
+  status              String           @default("created")
+  currentDifficulty   String           @default("medium")
+  questionCount       Int              @default(0)
+  consentGivenAt      DateTime?
+  startedAt           DateTime?
+  endedAt             DateTime?
+  aiScore             Float?
+  report              String?
+  /// "not_required" | "pending" | "approved" | "corrected"
+  reviewStatus        String           @default("not_required")
+  reviewedBy          String?
+  reviewedAt          DateTime?
+  facultyScore        Float?
+  facultyNotes        String?
+  transcriptDeletedAt DateTime?
+  retainUntil         DateTime?
+  tokensUsed          Int              @default(0)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  turns        VoiceTurn[]
+  observations VoiceObservation[]
+  logs         VoiceAgentLog[]
+
+  @@index([studentId, createdAt])
+  @@index([facultyId, reviewStatus])
+  @@index([assessmentId])
+  @@index([voiceAssessmentId, studentId])
+  @@map("voice_sessions")
+}
+
+/// A voice viva a faculty member assigns to their sections. Each student gets one attempt.
+model VoiceAssessment {
+  id              String    @id @default(cuid())
+  facultyId       String
+  title           String
+  /// What the AI examines: topic / syllabus / instructions (shown to the AI as data)
+  topic           String
+  maxQuestions    Int       @default(6)
+  durationMinutes Int       @default(15)
+  difficulty      String    @default("medium")
+  spokenLanguage  String    @default("en")
+  /// JSON string[] of section codes; [] = every student (admin / unscoped faculty only)
+  sections        String    @default("[]")
+  dueAt           DateTime?
+  published       Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  sessions VoiceSession[]
+
+  @@index([facultyId, createdAt])
+  @@map("voice_assessments")
+}
+
+model VoiceTurn {
+  id             String       @id @default(cuid())
+  sessionId      String
+  session        VoiceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  index          Int
+  /// "agent" | "student"
+  role           String
+  agent          String?
+  text           String
+  /// English translation when the student answered in another language
+  translatedText String?
+  language       String?
+  questionNumber Int
+  /// "voice" | "text"
+  inputMode      String?
+  /// JSON {start,end}: code lines the question refers to
+  codeRef        String?
+  /// JSON: per-answer evaluation
+  evaluation     String?
+  latencyMs      Int?
+  createdAt      DateTime     @default(now())
+
+  @@unique([sessionId, index])
+  @@map("voice_turns")
+}
+
+model VoiceObservation {
+  id        String       @id @default(cuid())
+  sessionId String
+  session   VoiceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// understanding_demonstrated | partial_understanding | verification_recommended | insufficient_evidence
+  category  String
+  statement String
+  /// JSON number[]: question numbers cited as evidence
+  evidence  String
+  createdAt DateTime     @default(now())
+
+  @@index([sessionId])
+  @@map("voice_observations")
+}
+
+/// Audit + usage log for every agent / provider call.
+model VoiceAgentLog {
+  id        String       @id @default(cuid())
+  sessionId String
+  session   VoiceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  actorId   String
+  agent     String
+  action    String
+  ok        Boolean      @default(true)
+  latencyMs Int?
+  tokens    Int?
+  detail    String?
+  createdAt DateTime     @default(now())
+
+  @@index([sessionId, createdAt])
+  @@map("voice_agent_logs")
 }

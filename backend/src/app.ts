@@ -27,6 +27,7 @@ import { studyMaterialRouter } from "./features/study-materials/routes/study-mat
 import { supportRouter } from "./features/support/routes/support-routes";
 import { textExtractionRouter } from "./features/text-extraction/routes/text-extraction-routes";
 import { verificationRouter } from "./features/verification/routes/verification-routes";
+import { voiceVivaRouter } from "./features/voice-viva/routes/voice-viva-routes";
 import { errorHandler } from "./middleware/error-handler";
 import { decideMaintenanceAccess } from "./middleware/maintenance-gate";
 import { notFound } from "./middleware/not-found";
@@ -410,6 +411,7 @@ app.use("/api/courses", courseRouter);
 app.use("/api/study-materials", studyMaterialRouter);
 app.use("/api/faculty-assistant", facultyAssistantRouter);
 app.use("/api/coding", codingRouter);
+app.use("/api/voice", voiceVivaRouter);
 
 app.use(notFound);
 app.use(errorHandler);

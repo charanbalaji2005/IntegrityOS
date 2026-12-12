@@ -132,6 +132,20 @@ const envSchema = z.object({
 	LLM_PROVIDER: z.enum(["openai", "ollama", "groq"]).default("groq"),
 
 	OLLAMA_MODEL: z.string().default("llama3.2"),
+
+	// Voice AI (VivaAI / CodeVerify AI). STT runs server-side; TTS runs in the browser.
+	/** "groq" (Whisper via Groq) | "browser" (client-side Web Speech recognition only) */
+	VOICE_STT_PROVIDER: z.enum(["groq", "browser"]).default("groq"),
+	/** whisper-large-v3 is more accurate (esp. Indian accents); -turbo is faster. */
+	VOICE_STT_MODEL: z.string().default("whisper-large-v3"),
+	/** "groq" (Orpheus, English) | "browser" (speechSynthesis only) */
+	VOICE_TTS_PROVIDER: z.enum(["groq", "browser"]).default("groq"),
+	VOICE_TTS_MODEL: z.string().default("canopylabs/orpheus-v1-english"),
+	VOICE_TTS_VOICE: z.string().default("troy"),
+	/** Max LLM tokens one voice session may consume before it is concluded. */
+	VOICE_SESSION_TOKEN_BUDGET: z.coerce.number().int().positive().default(60000),
+	/** Days transcripts are kept before automatic redaction. */
+	VOICE_RETENTION_DAYS: z.coerce.number().int().positive().default(180),
 });
 
 const parsed = envSchema.safeParse(process.env);

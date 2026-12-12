@@ -28,6 +28,7 @@ import {
   FileSpreadsheet,
   Library,
   FileCode2,
+  AudioLines,
 } from "lucide-react";
 import { StudyMaterialsPanel } from "../components/study/StudyMaterialsPanel";
 import SectionResults, { type CompletionEvent } from "../components/faculty/SectionResults";
@@ -60,6 +61,7 @@ import { openSettings } from "../settings/SettingsCenter";
 import { readPreferences, usePreferences } from "../settings/preferences";
 import { FacultyMessagingView } from "./FacultyMessagingView";
 import { FacultyAIChat } from "../components/faculty/FacultyAIChat";
+import { FacultyVoiceAssessments } from "../components/voice/FacultyVoiceAssessments";
 import { FlaggedCodeSubmissions, usePendingCodeFlagCount } from "../components/faculty/code-review/FlaggedCodeSubmissions";
 import { createAuthedSocket, joinRoom } from "../utils/socket-client";
 import AssessmentBuilder from "./faculty/assessment-builder/AssessmentBuilder";
@@ -653,6 +655,7 @@ export default function FacultyPortalView({ user, session, handleLogout }: Facul
               { id: "Evaluation Queue", label: "Evaluation Queue", icon: FileCheck },
               { id: "Section Results", label: "Section Results", icon: FileSpreadsheet },
               { id: "Flagged Code Submissions", label: "Flagged Code Submissions", icon: FileCode2, badge: pendingCodeFlags },
+              { id: "Voice Assessments", label: "Voice Assessments", icon: AudioLines },
             ],
           },
           {
@@ -1756,6 +1759,7 @@ Reason (recorded in the audit timeline):`,
 
           {/* TAB 5: ANALYTICS HUB */}
           {activeTab === "Flagged Code Submissions" && <FlaggedCodeSubmissions />}
+          {activeTab === "Voice Assessments" && <FacultyVoiceAssessments />}
 
           {activeTab === "Section Results" && (
             <SectionResults

@@ -11,14 +11,8 @@ interface LandingViewProps {
   onNavigate: (path: string) => void;
 }
 
-/**
- * Public marketing page for IntegrityOS (route "/").
- * Each section lives in components/landing; product previews use clearly
- * labelled demo data and never touch the real monitoring APIs.
- */
 export function LandingView({ onNavigate }: LandingViewProps) {
-  // Beige page chrome while the landing page is mounted (restored on leave),
-  // so overscroll and the mobile browser UI match the design.
+
   useEffect(() => {
     const html = document.documentElement;
     const prevBg = html.style.backgroundColor;

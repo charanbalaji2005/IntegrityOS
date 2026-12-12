@@ -24,6 +24,7 @@ import {
   Send,
   LifeBuoy,
   MessageSquare,
+  AudioLines,
 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { toast } from "sonner";
@@ -58,6 +59,7 @@ import { useVerification } from "../components/verification/useVerification";
 import { InstitutionBadge, PendingBadge, VerifiedBadge } from "../components/verification/VerificationBadges";
 import { VerificationBanner, VerificationModal } from "../components/verification/VerificationDashboardParts";
 import { DesktopRequiredNotice } from "../components/student/DesktopRequiredNotice";
+import { VoiceVivaStudio } from "../components/voice/VoiceVivaStudio";
 import { canTakeExamOnThisDevice } from "../utils/device";
 import { Menu as MenuIcon, X as CloseIcon } from "lucide-react";
 import { StudentAIInsights } from "../components/student/StudentAIInsights";
@@ -278,6 +280,7 @@ export function DashboardView({
     { name: "Messages", icon: MessageSquare },
     { name: "Study Materials", icon: Library },
     { name: "Compilers", icon: TerminalSquare },
+    { name: "Voice Viva", icon: AudioLines },
     { name: "Live Sessions", icon: Video },
     { name: "Integrity Reports", icon: ShieldAlert },
     { name: "AI Insights", icon: Sparkles },
@@ -314,9 +317,9 @@ export function DashboardView({
         user={{ name: user?.name, email: user?.email, image: user?.image, roleLabel: "Student" }}
         onSignOut={handleLogout}
         groups={[
-          { label: "Workspace", items: sidebarLinks.slice(0, 5).map((l) => ({ id: l.name, label: l.name, icon: l.icon })) },
-          { label: "Integrity", items: sidebarLinks.slice(5, 9).map((l) => ({ id: l.name, label: l.name, icon: l.icon })) },
-          { label: "Help", items: sidebarLinks.slice(9).map((l) => ({ id: l.name, label: l.name, icon: l.icon })) },
+          { label: "Workspace", items: sidebarLinks.slice(0, 6).map((l) => ({ id: l.name, label: l.name, icon: l.icon })) },
+          { label: "Integrity", items: sidebarLinks.slice(6, 10).map((l) => ({ id: l.name, label: l.name, icon: l.icon })) },
+          { label: "Help", items: sidebarLinks.slice(10).map((l) => ({ id: l.name, label: l.name, icon: l.icon })) },
         ]}
       />
 
@@ -1117,6 +1120,8 @@ export function DashboardView({
             <StudentMessagingView />
           ) : activeTab === "Study Materials" ? (
             <StudyMaterialsPanel mode="student" />
+          ) : activeTab === "Voice Viva" ? (
+            <VoiceVivaStudio />
           ) : activeTab === "Compilers" ? (
             <CompilerStudio userId={user.id} />
           ) : activeTab === "Integrity Reports" ? (
