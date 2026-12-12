@@ -59,7 +59,8 @@ const label = (type: string) =>
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-const NON_CONDUCT = new Set(["internet-reconnect"]);
+// Connection problems are not misconduct, so they never become review clips.
+const NON_CONDUCT = new Set(["internet-reconnect", "internet-disconnect", "slow-network"]);
 
 function decisionFrom(timeline: TimelineRow[]) {
   const row = [...timeline].reverse().find((t) => /^FACULTY REVIEW: RE-ATTEMPT (ALLOWED|DENIED)$/i.test(t.event.trim()));
